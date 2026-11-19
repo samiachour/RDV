@@ -1,0 +1,34 @@
+<nav class="d-flex align-items-center flex-wrap gap-2 mb-4"
+     aria-label="Menu administrateur">
+  <a class="btn btn-outline-primary"
+     href="{{ url_for('rdv.admin_dashboard') }}">Créneaux</a>
+  <div class="dropdown">
+    <button class="btn btn-outline-primary dropdown-toggle" type="button"
+            data-bs-toggle="dropdown" aria-expanded="false">
+      Paramétrages
+    </button>
+    <ul class="dropdown-menu">
+      <li>
+        <a class="dropdown-item" href="{{ url_for('rdv.admin_reservation_settings') }}">
+          Réservations
+        </a>
+      </li>
+      <li>
+        <a class="dropdown-item" href="{{ url_for('rdv.admin_mail_settings') }}">
+          Messagerie
+        </a>
+      </li>
+      <li>
+        <a class="dropdown-item" href="{{ url_for('rdv.admin_database_settings') }}">
+          Base de données
+        </a>
+      </li>
+    </ul>
+  </div>
+  <a class="btn btn-outline-primary"
+     href="{{ url_for('rdv.admin_reservations') }}">Réservations reçues</a>
+  <form method="post" action="{{ url_for('rdv.admin_logout') }}">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <button class="btn btn-outline-secondary" type="submit">Déconnexion</button>
+  </form>
+</nav>

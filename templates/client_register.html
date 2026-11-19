@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Inscription enseignant{% endblock %}
+{% block content %}
+  <h1 class="h2">Créer un compte enseignant</h1>
+  <p class="text-secondary">
+    Un compte enseignant est nécessaire pour réserver un créneau de tirage des examens.
+  </p>
+  {% if error %}
+    <div class="alert alert-danger" role="alert">{{ error }}</div>
+  {% endif %}
+  <form method="post" class="form-panel form-panel-narrow mt-4">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="next" value="{{ next_url }}">
+    <div class="mb-3">
+      <label class="form-label" for="prenom">Prénom</label>
+      <input class="form-control" id="prenom" name="prenom" maxlength="200"
+             autocomplete="given-name" value="{{ values.prenom }}" required>
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="nom">Nom</label>
+      <input class="form-control" id="nom" name="nom" maxlength="200"
+             autocomplete="family-name" value="{{ values.nom }}" required>
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="email">Adresse e-mail</label>
+      <input class="form-control" type="email" id="email" name="email"
+             maxlength="200" autocomplete="email" value="{{ values.email }}" required>
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="password">Mot de passe</label>
+      <input class="form-control" type="password" id="password" name="password"
+             minlength="10" maxlength="128" autocomplete="new-password" required>
+      <div class="form-text">10 caractères minimum.</div>
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="password_confirmation">Confirmer le mot de passe</label>
+      <input class="form-control" type="password" id="password_confirmation"
+             name="password_confirmation" minlength="10" maxlength="128"
+             autocomplete="new-password" required>
+    </div>
+    <button class="btn btn-primary" type="submit">Créer mon compte</button>
+    <a class="btn btn-link" href="{{ url_for('rdv.client_login') }}">J'ai déjà un compte</a>
+  </form>
+{% endblock %}

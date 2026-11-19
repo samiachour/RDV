@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Mes créneaux de tirage{% endblock %}
+{% block content %}
+  <div class="d-flex flex-column flex-sm-row align-items-sm-center
+              justify-content-between gap-3 mb-4">
+    <div>
+      <h1 class="h2 mb-2">Mes créneaux de tirage</h1>
+      <p class="text-secondary mb-0">
+        Rendez-vous associés au compte de {{ client.prenom }} {{ client.nom }}.
+        Un changement est possible au moins 72 heures avant le créneau.
+      </p>
+    </div>
+    <a class="btn btn-primary flex-shrink-0" href="{{ url_for('rdv.index') }}">
+      Voir les créneaux de tirage disponibles
+    </a>
+  </div>
+
+  {% if reservations %}
+    <div class="table-responsive">
+      <table class="table table-striped align-middle">
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Heure</th>
+            <th>Réservé le</th>
+            <th>Changer de créneau</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for reservation in reservations %}
+            <tr>
+              <td>{{ reservation.jour|capitalize }} {{ reservation.date }}</td>
+              <td>{{ reservation.heure_debut }} - {{ reservation.heure_fin }}</td>
+              <td>{{ reservation.date_reservation }}</td>
+              <td>
+                {% if reservation.can_change %}
+                  {% if available_slots %}
+                    <form method="post"
+                          action="{{ url_for(
+                            'rdv.change_reservation_slot',
+                            reservation_id=reservation.id
+                          ) }}"
+                          class="d-flex align-items-center gap-2">
+                      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                      <select class="form-select" name="slot_id"
+                              aria-label="Nouveau créneau" required>
+                        <option value="" selected disabled>Choisir un créneau</option>
+                        {% for slot in available_slots %}
+                          <option value="{{ slot.id }}">
+                            {{ slot.jour|capitalize }} {{ slot.date }},
+                            {{ slot.heure_debut }} - {{ slot.heure_fin }}
+                          </option>
+                        {% endfor %}
+                      </select>
+                      <button class="btn btn-outline-primary" type="submit">
+                        Modifier
+                      </button>
+                    </form>
+                  {% else %}
+                    <span class="text-secondary">Aucun autre créneau disponible.</span>
+                  {% endif %}
+                {% else %}
+                  <span class="text-secondary">
+                    Modification fermée : moins de 72 heures.
+                  </span>
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="alert alert-info" role="status">
+      Vous n'avez pas encore de rendez-vous réservé.
+    </div>
+  {% endif %}
+{% endblock %}

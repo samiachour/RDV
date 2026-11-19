@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Administration{% endblock %}
+{% block content %}
+  <h1 class="h2">Administration</h1>
+  <form method="post" class="form-panel form-panel-narrow mt-4">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <div class="mb-3">
+      <label class="form-label" for="password">Mot de passe administrateur</label>
+      <input class="form-control" type="password" id="password" name="password"
+             autocomplete="current-password" required>
+    </div>
+    <button class="btn btn-primary" type="submit">Se connecter</button>
+  </form>
+{% endblock %}

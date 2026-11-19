@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Créneaux de tirage des examens{% endblock %}
+{% block content %}
+  <h1 class="h2 mb-2">Réserver un créneau de tirage des examens</h1>
+  <p class="text-secondary mb-4">
+    Choisissez une date et une heure pour le tirage des examens.
+  </p>
+  {% if slots %}
+    <div class="row g-3">
+      {% for slot in slots %}
+        <div class="col-md-6 col-lg-4">
+          <section class="card h-100">
+            <div class="card-body d-flex align-items-center justify-content-between gap-3">
+              <div>
+                <h2 class="h5 mb-1">{{ slot.jour|capitalize }} {{ slot.date }}</h2>
+                <p class="mb-0 text-secondary">
+                  {{ slot.heure_debut }} - {{ slot.heure_fin }}
+                </p>
+              </div>
+              <a class="btn btn-primary" href="{{ url_for('rdv.reserve', slot_id=slot.id) }}">
+                Réserver
+              </a>
+            </div>
+          </section>
+        </div>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="alert alert-info">Aucun créneau n'est disponible pour le moment.</div>
+  {% endif %}
+{% endblock %}

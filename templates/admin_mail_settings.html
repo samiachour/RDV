@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Paramètres de messagerie{% endblock %}
+{% block content %}
+  <h1 class="h2 mb-3">Paramètres de messagerie</h1>
+  {% include "admin_nav.html" %}
+  <section class="form-panel">
+    <p class="text-secondary">
+      Ces paramètres servent à envoyer les confirmations de réservation via SMTP.
+      Le mot de passe enregistré est chiffré et n'est jamais réaffiché.
+    </p>
+    {% if not mail_encryption_key_configured %}
+      <div class="alert alert-warning" role="alert">
+        Définissez <code>SMTP_CREDENTIALS_KEY</code> dans l'environnement avant
+        d'enregistrer un mot de passe SMTP.
+      </div>
+    {% endif %}
+    <form method="post" action="{{ url_for('rdv.update_mail_settings') }}"
+          class="row g-3">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <div class="col-md-8">
+        <label class="form-label" for="smtp_host">Hôte SMTP</label>
+        <input class="form-control" id="smtp_host" name="smtp_host" maxlength="255"
+               value="{{ mail_settings.smtp_host }}" placeholder="smtp.exemple.com">
+      </div>
+      <div class="col-md-4">
+        <label class="form-label" for="smtp_port">Port SMTP</label>
+        <input class="form-control" type="number" id="smtp_port" name="smtp_port"
+               min="1" max="65535" value="{{ mail_settings.smtp_port }}" required>
+      </div>
+      <div class="col-md-6">
+        <label class="form-label" for="smtp_username">Utilisateur SMTP (facultatif)</label>
+        <input class="form-control" id="smtp_username" name="smtp_username"
+               maxlength="200" value="{{ mail_settings.smtp_username }}"
+               autocomplete="username">
+      </div>
+      <div class="col-md-6">
+        <label class="form-label" for="mail_from">Adresse expéditeur</label>
+        <input class="form-control" type="email" id="mail_from" name="mail_from"
+               maxlength="200" value="{{ mail_settings.mail_from }}"
+               placeholder="rendez-vous@exemple.com">
+      </div>
+      <div class="col-12">
+        <label class="form-label" for="smtp_password">Mot de passe SMTP</label>
+        <input class="form-control" type="password" id="smtp_password"
+               name="smtp_password" maxlength="1024" autocomplete="new-password">
+        <div class="form-text">
+          {% if mail_settings.password_configured %}
+            Un mot de passe est enregistré. Laissez vide pour le conserver.
+          {% else %}
+            Aucun mot de passe n'est enregistré.
+          {% endif %}
+        </div>
+      </div>
+      {% if mail_settings.password_configured %}
+        <div class="col-12">
+          <div class="form-check">
+            <input class="form-check-input" type="checkbox" id="clear_smtp_password"
+                   name="clear_smtp_password" value="yes">
+            <label class="form-check-label" for="clear_smtp_password">
+              Supprimer le mot de passe SMTP enregistré
+            </label>
+          </div>
+        </div>
+      {% endif %}
+      <div class="col-12">
+        <button class="btn btn-primary" type="submit">
+          Enregistrer les paramètres de messagerie
+        </button>
+      </div>
+    </form>
+  </section>
+{% endblock %}

@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Paramètres des réservations{% endblock %}
+{% block content %}
+  <h1 class="h2 mb-3">Paramètres des réservations</h1>
+  {% include "admin_nav.html" %}
+  <section class="form-panel">
+    <h2 class="h5">Limite et durée des créneaux</h2>
+    <form method="post" action="{{ url_for('rdv.update_settings') }}" class="row g-3">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <div class="col-sm-6">
+        <label class="form-label" for="reservations_max_par_email">
+          Réservations maximales par adresse e-mail
+        </label>
+        <input class="form-control" type="number" id="reservations_max_par_email"
+               name="reservations_max_par_email" min="1"
+               value="{{ settings.reservations_max_par_email }}" required>
+      </div>
+      <div class="col-sm-4">
+        <label class="form-label" for="duree_creneau_minutes">
+          Durée d'un créneau (minutes)
+        </label>
+        <input class="form-control" type="number" id="duree_creneau_minutes"
+               name="duree_creneau_minutes" min="1" max="1440"
+               value="{{ settings.duree_creneau_minutes }}" required>
+      </div>
+      <div class="col-sm-2 d-flex align-items-end">
+        <button class="btn btn-primary w-100" type="submit">Enregistrer</button>
+      </div>
+    </form>
+  </section>
+{% endblock %}

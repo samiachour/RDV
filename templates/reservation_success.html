@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Créneau de tirage confirmé{% endblock %}
+{% block content %}
+  <div class="alert alert-success">
+    <h1 class="h4">Votre créneau de tirage des examens est confirmé.</h1>
+    <p class="mb-0">
+      {{ slot.date }} de {{ slot.heure_debut }} à {{ slot.heure_fin }}.
+    </p>
+  </div>
+  {% if email_sent %}
+    <p>Un e-mail de confirmation a été envoyé à <strong>{{ email }}</strong>.</p>
+  {% else %}
+    <div class="alert alert-warning" role="alert">
+      La réservation est confirmée, mais l'e-mail n'a pas pu être envoyé.
+      Vérifiez la configuration SMTP ou contactez l'administrateur.
+    </div>
+  {% endif %}
+  <a class="btn btn-primary" href="{{ url_for('rdv.index') }}">
+    Retour aux créneaux de tirage
+  </a>
+{% endblock %}

@@ -1,0 +1,128 @@
+"""Accès et initialisation de la base SQLite."""
+
+import os
+import re
+import secrets
+import sqlite3
+from pathlib import Path
+
+import click
+from flask import current_app, g
+
+DATABASE_FILENAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.sqlite")
+
+
+def get_database_path():
+    """Returns the active SQLite file, following the persisted switch pointer."""
+    pointer_path = current_app.config.get("ACTIVE_DATABASE_POINTER")
+    if pointer_path:
+        pointer = Path(pointer_path)
+        if pointer.exists():
+            filename = pointer.read_text(encoding="ascii").strip()
+            if not DATABASE_FILENAME_PATTERN.fullmatch(filename):
+                raise RuntimeError("Le pointeur de base de données est invalide.")
+            return Path(current_app.config["DATABASE_DIRECTORY"]) / filename
+    return Path(current_app.config["DATABASE"])
+
+
+def get_db():
+    """Retourne la connexion SQLite associée à la requête."""
+    if "db" not in g:
+        g.db = sqlite3.connect(get_database_path())
+        g.db.row_factory = sqlite3.Row
+        # Les clés étrangères et les attentes de verrouillage sont explicites.
+        g.db.execute("PRAGMA foreign_keys = ON")
+        g.db.execute("PRAGMA busy_timeout = 5000")
+    return g.db
+
+
+def close_db(_error=None):
+    """Ferme la connexion à la fin de la requête."""
+    db = g.pop("db", None)
+    if db is not None:
+        db.close()
+
+
+def init_db():
+    """Crée les tables à partir du schéma versionné avec le projet."""
+    schema_path = Path(current_app.root_path) / "schema.sql"
+    with schema_path.open(encoding="utf-8") as schema_file:
+        get_db().executescript(schema_file.read())
+
+
+def initialize_database_file(database_path):
+    """Initializes a standalone SQLite database using the application schema."""
+    schema_path = Path(current_app.root_path) / "schema.sql"
+    with schema_path.open(encoding="utf-8") as schema_file:
+        schema = schema_file.read()
+
+    connection = sqlite3.connect(database_path)
+    try:
+        connection.executescript(schema)
+    finally:
+        connection.close()
+
+
+def create_database_backup(source_path, backup_path):
+    """Creates a consistent SQLite backup without copying live WAL files."""
+    source_path = Path(source_path)
+    backup_path = Path(backup_path)
+    if not source_path.is_file():
+        raise FileNotFoundError(f"Base de données introuvable : {source_path}")
+
+    backup_path.parent.mkdir(parents=True, exist_ok=True)
+    with backup_path.open("xb"):
+        pass
+
+    try:
+        source = sqlite3.connect(source_path, timeout=5)
+        try:
+            destination = sqlite3.connect(backup_path, timeout=5)
+            try:
+                source.backup(destination)
+            finally:
+                destination.close()
+        finally:
+            source.close()
+    except (OSError, sqlite3.Error):
+        backup_path.unlink(missing_ok=True)
+        raise
+
+
+def set_active_database(filename):
+    """Atomically switches future requests to a database in the database folder."""
+    if not DATABASE_FILENAME_PATTERN.fullmatch(filename):
+        raise ValueError("Nom de fichier de base de données invalide.")
+
+    database_path = Path(current_app.config["DATABASE_DIRECTORY"]) / filename
+    if not database_path.is_file():
+        raise FileNotFoundError(f"Base de données introuvable : {database_path}")
+
+    pointer_path = current_app.config.get("ACTIVE_DATABASE_POINTER")
+    if pointer_path:
+        pointer = Path(pointer_path)
+        pointer.parent.mkdir(parents=True, exist_ok=True)
+        temporary_pointer = pointer.with_name(
+            f".{pointer.name}.{secrets.token_hex(8)}.tmp"
+        )
+        try:
+            with temporary_pointer.open("x", encoding="ascii") as pointer_file:
+                pointer_file.write(filename)
+            os.replace(temporary_pointer, pointer)
+        finally:
+            temporary_pointer.unlink(missing_ok=True)
+
+    current_app.config["DATABASE"] = str(database_path)
+
+
+def init_app(app):
+    """Enregistre le nettoyage de connexion et la commande CLI init-db."""
+    app.teardown_appcontext(close_db)
+    app.cli.add_command(init_db_command)
+
+
+@click.command("init-db")
+def init_db_command():
+    """Initialise la base configurée dans l'application."""
+    init_db()
+    click.echo("Base de données initialisée.")

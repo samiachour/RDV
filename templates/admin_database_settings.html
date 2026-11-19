@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Paramètres de la base de données{% endblock %}
+{% block content %}
+  <h1 class="h2 mb-3">Paramètres de la base de données</h1>
+  {% include "admin_nav.html" %}
+  <section class="form-panel">
+    <p class="text-secondary">
+      Base active : <strong>{{ active_database }}</strong>.
+      Les sauvegardes sont stockées dans <code>instance/backups</code>.
+    </p>
+    <a class="btn btn-outline-primary mb-4"
+       href="{{ url_for('rdv.download_database_backup') }}">
+      Télécharger une sauvegarde
+    </a>
+
+    <h2 class="h5">Créer et activer une nouvelle base vide</h2>
+    <p class="text-secondary">
+      La base actuelle sera sauvegardée sur le serveur avant le basculement.
+      La nouvelle base contiendra les tables et les paramètres par défaut.
+    </p>
+    <form method="post" action="{{ url_for('rdv.create_new_database') }}">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <div class="mb-3">
+        <label class="form-label" for="database_name">Nom de la nouvelle base</label>
+        <div class="input-group">
+          <input class="form-control" id="database_name" name="database_name"
+                 maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}"
+                 aria-describedby="database-name-suffix" required>
+          <span class="input-group-text" id="database-name-suffix">.sqlite</span>
+        </div>
+        <div class="form-text">Lettres non accentuées, chiffres, tirets et underscores.</div>
+      </div>
+      <div class="form-check mb-3">
+        <input class="form-check-input" type="checkbox" id="confirm_switch"
+               name="confirm_switch" value="yes" required>
+        <label class="form-check-label" for="confirm_switch">
+          Je confirme que la nouvelle base vide deviendra la base active.
+        </label>
+      </div>
+      <button class="btn btn-danger" type="submit">Sauvegarder et basculer</button>
+    </form>
+  </section>
+{% endblock %}

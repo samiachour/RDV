@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Réserver un créneau de tirage{% endblock %}
+{% block content %}
+  <h1 class="h2">Confirmer votre créneau de tirage</h1>
+  <p class="text-secondary">
+    {{ slot.date }} · {{ slot.heure_debut }} - {{ slot.heure_fin }}
+  </p>
+  <form method="post" class="form-panel form-panel-narrow mt-4">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <p>
+      Réservation au nom de <strong>{{ client.prenom }} {{ client.nom }}</strong>
+      ({{ client.email }}).
+    </p>
+    <button class="btn btn-primary" type="submit">Confirmer la réservation</button>
+    <a class="btn btn-link" href="{{ url_for('rdv.index') }}">Annuler</a>
+  </form>
+{% endblock %}
