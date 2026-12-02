@@ -1,0 +1,23 @@
+services:
+  rdv:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${PORT:-5000}:5000"
+    environment:
+      SECRET_KEY: ${SECRET_KEY:?Define SECRET_KEY dans le fichier .env}
+      ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+      PASSWORD_RESET_BASE_URL: ${PASSWORD_RESET_BASE_URL:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-0}
+      SMTP_CREDENTIALS_KEY: ${SMTP_CREDENTIALS_KEY:-}
+    secrets:
+      - admin_password
+    volumes:
+      - rdv_data:/app/instance
+
+secrets:
+  admin_password:
+    file: ./secrets/admin_password.txt
+
+volumes:
+  rdv_data:

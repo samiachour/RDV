@@ -83,6 +83,34 @@ confirmée par courriel.
    $env:PASSWORD_RESET_BASE_URL = "https://rdv.exemple.org"
    ```
 
+   En Docker ou en Kubernetes, le mot de passe administrateur peut être lu depuis
+   un fichier monté avec Docker secrets, Kubernetes Secrets ou tout autre
+   volume de secrets :
+
+   ```text
+   ADMIN_PASSWORD_FILE=/run/secrets/admin_password
+   ```
+
+   Exemple Docker Compose :
+
+   ```yaml
+   services:
+     rdv:
+       environment:
+         ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+       secrets:
+         - admin_password
+
+   secrets:
+     admin_password:
+       file: ./secrets/admin_password.txt
+   ```
+
+   Le fichier doit contenir uniquement le mot de passe. Si
+   `ADMIN_PASSWORD_FILE` pointe vers un fichier absent ou illisible,
+   l'application utilise `ADMIN_PASSWORD` comme solution de repli. Le fichier
+   secret a priorité sur la variable d'environnement.
+
    `PASSWORD_RESET_BASE_URL` doit être l'URL publique de l'application et
    permet de générer des liens de récupération fiables dans les courriels.
    Pour un lancement local, cette variable peut rester non définie.
@@ -130,6 +158,35 @@ confirmée par courriel.
    Ouvrez <http://127.0.0.1:5000/> pour l'espace public et
    <http://127.0.0.1:5000/admin> pour l'administration.
 
+## Exécution avec Docker
+
+Docker Compose construit une image de production basée sur Gunicorn. Créez
+d'abord un fichier `.env` à la racine contenant une clé `SECRET_KEY` stable et
+longue, par exemple générée avec :
+
+```powershell
+python -c "import secrets; print('SECRET_KEY=' + secrets.token_urlsafe(48))"
+```
+
+Copiez la valeur affichée dans `.env`. Créez ensuite le fichier
+`secrets/admin_password.txt` en UTF-8 sans BOM ; il doit contenir uniquement un
+mot de passe administrateur fort. Ces fichiers sont ignorés par Git et ne sont
+pas copiés dans l'image.
+
+Depuis la racine du projet, construisez et démarrez l'application :
+
+```powershell
+docker compose up --build -d
+docker compose ps
+```
+
+Ouvrez <http://127.0.0.1:5000/>. La base SQLite et ses sauvegardes sont
+conservées dans le volume Docker `rdv_data` lors des redémarrages et mises à
+jour de l'image. Le schéma est initialisé automatiquement au démarrage.
+Configurez `PASSWORD_RESET_BASE_URL`, `COOKIE_SECURE=1` et
+`SMTP_CREDENTIALS_KEY` dans `.env` lorsque nécessaire. Pour arrêter le
+conteneur sans supprimer les données, utilisez `docker compose down`.
+
 ## Modèle de données
 
 - `creneaux` contient la date, le jour calculé, la période, les heures et le
@@ -165,8 +222,5 @@ CSRF. Les informations de réservation sont accessibles uniquement dans l'espace
 administrateur authentifié.
 
 Pour un déploiement public, utilisez un serveur WSGI derrière HTTPS et
-configurez des secrets forts via les variables d'environnement. Le serveur
-`flask run` est destiné au développement.
-
-
-pw=choisissez-votre-mot-de-passe
+configurez des secrets forts via les variables d'environnement ou des fichiers
+secrets montés. Le serveur `flask run` est destiné au développement.

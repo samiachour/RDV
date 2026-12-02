@@ -9,12 +9,31 @@ from database import init_app
 from routes import bp
 
 
+def read_secret_file(environment_variable):
+    """Lit un secret depuis le fichier indiqué par une variable d'environnement."""
+    secret_path = os.environ.get(environment_variable)
+    if not secret_path:
+        return None
+
+    try:
+        secret = Path(secret_path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+    secret = secret.rstrip("\r\n")
+    return secret or None
+
+
 def create_app(test_config=None):
     """Construit l'application et configure ses composants."""
     app = Flask(__name__, instance_relative_config=True)
+    admin_password = read_secret_file("ADMIN_PASSWORD_FILE")
+    if admin_password is None:
+        admin_password = os.environ.get("ADMIN_PASSWORD")
+
     app.config.from_mapping(
         SECRET_KEY=os.environ.get("SECRET_KEY") or os.urandom(32),
-        ADMIN_PASSWORD=os.environ.get("ADMIN_PASSWORD"),
+        ADMIN_PASSWORD=admin_password,
         SMTP_CREDENTIALS_KEY=os.environ.get("SMTP_CREDENTIALS_KEY"),
         PASSWORD_RESET_BASE_URL=os.environ.get("PASSWORD_RESET_BASE_URL"),
         SMTP_TIMEOUT=10,

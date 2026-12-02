@@ -1,5 +1,6 @@
 """Tests fonctionnels des parcours essentiels de l'application."""
 
+import os
 import re
 import sqlite3
 import tempfile
@@ -47,6 +48,39 @@ class RDVApplicationTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp_dir.cleanup()
+
+    def test_admin_password_is_loaded_from_secret_file(self):
+        secret_file = Path(self.temp_dir.name) / "admin_password"
+        secret_file.write_text("Mot-depuis-le-fichier\n", encoding="utf-8")
+
+        with patch.dict(
+            os.environ,
+            {
+                "ADMIN_PASSWORD": "Mot-depuis-l-environnement",
+                "ADMIN_PASSWORD_FILE": str(secret_file),
+            },
+            clear=False,
+        ):
+            app = create_app({"TESTING": True, "SECRET_KEY": "test-key"})
+
+        self.assertEqual(app.config["ADMIN_PASSWORD"], "Mot-depuis-le-fichier")
+
+    def test_admin_password_falls_back_to_environment_when_file_is_missing(self):
+        missing_file = Path(self.temp_dir.name) / "missing_admin_password"
+
+        with patch.dict(
+            os.environ,
+            {
+                "ADMIN_PASSWORD": "Mot-depuis-l-environnement",
+                "ADMIN_PASSWORD_FILE": str(missing_file),
+            },
+            clear=False,
+        ):
+            app = create_app({"TESTING": True, "SECRET_KEY": "test-key"})
+
+        self.assertEqual(
+            app.config["ADMIN_PASSWORD"], "Mot-depuis-l-environnement"
+        )
 
     def _csrf_token(self, response):
         match = re.search(rb'name="_csrf_token" value="([^"]+)"', response.data)
