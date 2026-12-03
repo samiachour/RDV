@@ -1091,7 +1091,11 @@ def create_new_database():
         flash("Une base porte déjà ce nom. Choisissez un autre nom.", "danger")
         return redirect(url_for("rdv.admin_database_settings"))
 
+    current_db = get_db()
     current_admin_auth = _get_admin_auth()
+    current_clients = current_db.execute(
+        "SELECT id, nom, prenom, email, password_hash, date_inscription FROM clients ORDER BY id"
+    ).fetchall()
     database_created = False
     database_activated = False
     try:
@@ -1099,21 +1103,40 @@ def create_new_database():
             pass
         database_created = True
         initialize_database_file(new_database_path)
-        if current_admin_auth is not None and current_admin_auth["password_hash"]:
+        if (current_admin_auth is not None and current_admin_auth["password_hash"]) or current_clients:
             new_connection = sqlite3.connect(new_database_path)
             try:
-                new_connection.execute(
-                    """
-                    UPDATE admin_auth
-                    SET password_hash = ?, recovery_email = ?, updated_at = ?
-                    WHERE id = 1
-                    """,
-                    (
-                        current_admin_auth["password_hash"],
-                        current_admin_auth["recovery_email"],
-                        current_admin_auth["updated_at"],
-                    ),
-                )
+                if current_admin_auth is not None and current_admin_auth["password_hash"]:
+                    new_connection.execute(
+                        """
+                        UPDATE admin_auth
+                        SET password_hash = ?, recovery_email = ?, updated_at = ?
+                        WHERE id = 1
+                        """,
+                        (
+                            current_admin_auth["password_hash"],
+                            current_admin_auth["recovery_email"],
+                            current_admin_auth["updated_at"],
+                        ),
+                    )
+                if current_clients:
+                    new_connection.executemany(
+                        """
+                        INSERT INTO clients (id, nom, prenom, email, password_hash, date_inscription)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        [
+                            (
+                                row["id"],
+                                row["nom"],
+                                row["prenom"],
+                                row["email"],
+                                row["password_hash"],
+                                row["date_inscription"],
+                            )
+                            for row in current_clients
+                        ],
+                    )
                 new_connection.commit()
             finally:
                 new_connection.close()

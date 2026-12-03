@@ -1011,6 +1011,39 @@ class RDVApplicationTests(unittest.TestCase):
         )
         self.assertEqual(login_resp.status_code, 302)
 
+    def test_teacher_accounts_persist_across_new_database_switch(self):
+        self._login_admin()
+        self._create_slot(day_offset=10)
+        self._reserve(1, "camille@example.com")
+
+        db_page = self.client.get("/admin/parametres/base-de-donnees")
+        switch_resp = self.client.post(
+            "/admin/base-de-donnees/nouvelle",
+            data={
+                "_csrf_token": self._csrf_token(db_page),
+                "database_name": "nouvelle-enseignants-2026",
+                "confirm_switch": "yes",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(switch_resp.status_code, 200)
+
+        teacher = self.app.test_client()
+        login_page = teacher.get("/connexion")
+        login_resp = teacher.post(
+            "/connexion",
+            data={
+                "_csrf_token": self._csrf_token(login_page),
+                "email": "camille@example.com",
+                "password": "Mot-de-passe-client",
+            },
+        )
+        self.assertEqual(login_resp.status_code, 302)
+
+        my_res = teacher.get("/mes-reservations")
+        self.assertEqual(my_res.status_code, 200)
+        self.assertIn(b"pas encore de rendez-vous", my_res.data)
+
 
 if __name__ == "__main__":
     unittest.main()

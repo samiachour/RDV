@@ -16,7 +16,9 @@
     <h2 class="h5">Créer et activer une nouvelle base vide</h2>
     <p class="text-secondary">
       La base actuelle sera sauvegardée sur le serveur avant le basculement.
-      La nouvelle base contiendra les tables et les paramètres par défaut.
+      La nouvelle base conservera les comptes enseignants et l'accès
+      administrateur, avec des créneaux et réservations vides et les
+      paramètres par défaut.
     </p>
     <form method="post" action="{{ url_for('rdv.create_new_database') }}">
       <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
