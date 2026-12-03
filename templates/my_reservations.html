@@ -24,6 +24,7 @@
             <th>Heure</th>
             <th>Réservé le</th>
             <th>Changer de créneau</th>
+            <th>Action</th>
           </tr>
         </thead>
         <tbody>
@@ -64,6 +65,19 @@
                     Modification fermée : moins de 72 heures.
                   </span>
                 {% endif %}
+              </td>
+              <td class="text-end">
+                <form method="post"
+                      action="{{ url_for(
+                        'rdv.cancel_my_reservation',
+                        reservation_id=reservation.id
+                      ) }}"
+                      onsubmit="return confirm('Voulez-vous vraiment supprimer cette réservation ? Le créneau redeviendra disponible.');">
+                  <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                  <button class="btn btn-sm btn-outline-danger" type="submit">
+                    Supprimer
+                  </button>
+                </form>
               </td>
             </tr>
           {% endfor %}

@@ -1116,6 +1116,106 @@ class RDVApplicationTests(unittest.TestCase):
         )
         self.assertIn(b"trop courte", short_resp.data)
 
+    def test_admin_teachers_page_shows_last_login_and_reservation_counts(self):
+        self._login_admin()
+        self._create_slot(day_offset=10)
+        self._reserve(1, "alice@example.com")
+        self._register_client("bob@example.com")
+
+        page = self.client.get("/admin/enseignants")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"alice@example.com", page.data)
+        self.assertIn(b"bob@example.com", page.data)
+        with self.app.app_context():
+            alice = get_db().execute(
+                "SELECT derniere_connexion FROM clients WHERE email = ?",
+                ("alice@example.com",),
+            ).fetchone()
+            self.assertTrue(alice["derniere_connexion"])
+
+    def test_teacher_can_delete_own_reservation_and_frees_slot(self):
+        self._login_admin()
+        self._create_slot(day_offset=10)
+        self._reserve(1, "camille@example.com")
+        other = self._register_client("other@example.com")
+
+        forbidden_attempt = other.post(
+            "/mes-reservations/1/supprimer",
+            data={"_csrf_token": self._csrf_token(other.get("/mes-reservations"))},
+            follow_redirects=True,
+        )
+        self.assertIn(b"introuvable", forbidden_attempt.data)
+
+        customer = self.customer_clients["camille@example.com"]
+        my_page = customer.get("/mes-reservations")
+        deleted = customer.post(
+            "/mes-reservations/1/supprimer",
+            data={"_csrf_token": self._csrf_token(my_page)},
+            follow_redirects=True,
+        )
+        self.assertEqual(deleted.status_code, 200)
+        self.assertIn(b"de nouveau disponible", deleted.data)
+        self.assertIn(b"09:00", self.client.get("/").data)
+
+    def test_admin_can_delete_teacher_reservation_and_frees_slot(self):
+        self._login_admin()
+        self._create_slot(day_offset=10)
+        self._reserve(1, "camille@example.com")
+
+        res_page = self.client.get("/admin/reservations")
+        self.assertIn(b"camille@example.com", res_page.data)
+        deleted = self.client.post(
+            "/admin/reservations/1/supprimer",
+            data={"_csrf_token": self._csrf_token(res_page)},
+            follow_redirects=True,
+        )
+        self.assertEqual(deleted.status_code, 200)
+        self.assertIn(b"de nouveau disponible", deleted.data)
+        self.assertIn(b"09:00", self.client.get("/").data)
+
+    def test_admin_print_privilege_for_teacher_view_and_pdf_export(self):
+        self._login_admin()
+        self._create_slot(day_offset=10)
+        self._reserve(1, "camille@example.com")
+        customer = self.customer_clients["camille@example.com"]
+
+        # Without privilege -> 403
+        self.assertEqual(customer.get("/impression/reservations").status_code, 403)
+        slot_date = (date.today() + timedelta(days=10)).isoformat()
+        self.assertEqual(
+            customer.get(f"/impression/export-pdf?date={slot_date}").status_code,
+            403,
+        )
+
+        # Admin grants print privilege
+        teachers_page = self.client.get("/admin/enseignants")
+        grant = self.client.post(
+            "/admin/enseignants/1/privilege-impression",
+            data={"_csrf_token": self._csrf_token(teachers_page)},
+            follow_redirects=True,
+        )
+        self.assertEqual(grant.status_code, 200)
+        self.assertIn(b"accord", grant.data)
+
+        # Privileged teacher can view and export PDF
+        view = customer.get("/impression/reservations")
+        self.assertEqual(view.status_code, 200)
+        self.assertIn(b"camille@example.com", view.data)
+
+        pdf = customer.get(f"/impression/export-pdf?date={slot_date}")
+        self.assertEqual(pdf.status_code, 200)
+        self.assertEqual(pdf.mimetype, "application/pdf")
+        self.assertTrue(pdf.data.startswith(b"%PDF-"))
+
+        # Admin revokes print privilege -> 403 again
+        revoke = self.client.post(
+            "/admin/enseignants/1/privilege-impression",
+            data={"_csrf_token": self._csrf_token(grant)},
+            follow_redirects=True,
+        )
+        self.assertEqual(revoke.status_code, 200)
+        self.assertEqual(customer.get("/impression/reservations").status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

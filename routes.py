@@ -73,13 +73,25 @@ def protect_post_requests():
 
 @bp.app_context_processor
 def inject_csrf_token():
-    """Rend disponible un jeton CSRF dans les templates."""
+    """Rend disponibles le jeton CSRF et les droits d'impression dans les templates."""
     def csrf_token():
         if "_csrf_token" not in session:
             session["_csrf_token"] = secrets.token_urlsafe(32)
         return session["_csrf_token"]
 
-    return {"csrf_token": csrf_token}
+    client_can_print = False
+    client_id = session.get("client_id")
+    if isinstance(client_id, int):
+        try:
+            row = get_db().execute(
+                "SELECT peut_imprimer FROM clients WHERE id = ?",
+                (client_id,),
+            ).fetchone()
+            client_can_print = bool(row and row["peut_imprimer"])
+        except sqlite3.Error:
+            client_can_print = False
+
+    return {"csrf_token": csrf_token, "client_can_print": client_can_print}
 
 
 def admin_required(view):
@@ -102,7 +114,7 @@ def client_required(view):
             return redirect(url_for("rdv.client_login", next=request.path))
 
         client = get_db().execute(
-            "SELECT id, nom, prenom, email FROM clients WHERE id = ?",
+            "SELECT id, nom, prenom, email, peut_imprimer FROM clients WHERE id = ?",
             (client_id,),
         ).fetchone()
         if client is None:
@@ -115,9 +127,27 @@ def client_required(view):
     return wrapped_view
 
 
+def print_privilege_required(view):
+    """Réserve une route aux enseignants disposant du privilège d'impression."""
+    @client_required
+    @wraps(view)
+    def wrapped_view(**kwargs):
+        if not g.client["peut_imprimer"]:
+            abort(
+                403,
+                description="Vous n'avez pas l'autorisation de consulter ou d'imprimer les créneaux réservés.",
+            )
+        return view(**kwargs)
+
+    return wrapped_view
+
+
 def _safe_client_redirect(target):
-    """Only allow internal booking and client reservation pages after login."""
-    if target and re.fullmatch(r"/(?:reserver/\d+|mes-reservations)", target):
+    """Only allow internal booking, client reservation, and print pages after login."""
+    if target and re.fullmatch(
+        r"/(?:reserver/\d+|mes-reservations|impression/reservations)",
+        target,
+    ):
         return target
     return url_for("rdv.index")
 
@@ -477,6 +507,63 @@ def change_reservation_slot(reservation_id):
     return redirect(url_for("rdv.my_reservations"))
 
 
+def _cancel_reservation(reservation_id, client_email=None):
+    """Deletes a reservation and releases its slot atomically."""
+    db = get_db()
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        if client_email is not None:
+            reservation = db.execute(
+                """
+                SELECT id, creneau_id
+                FROM reservations
+                WHERE id = ? AND lower(contact) = lower(?)
+                """,
+                (reservation_id, client_email),
+            ).fetchone()
+        else:
+            reservation = db.execute(
+                "SELECT id, creneau_id FROM reservations WHERE id = ?",
+                (reservation_id,),
+            ).fetchone()
+
+        if reservation is None:
+            db.rollback()
+            return False
+
+        deleted = db.execute(
+            "DELETE FROM reservations WHERE id = ?",
+            (reservation["id"],),
+        ).rowcount
+        released = db.execute(
+            "UPDATE creneaux SET statut = 'disponible' WHERE id = ? AND statut = 'reserve'",
+            (reservation["creneau_id"],),
+        ).rowcount
+        if deleted != 1 or released != 1:
+            db.rollback()
+            return False
+        db.commit()
+        return True
+    except sqlite3.Error:
+        db.rollback()
+        current_app.logger.exception("Échec de la suppression de la réservation.")
+        abort(500)
+
+
+@bp.post("/mes-reservations/<int:reservation_id>/supprimer")
+@client_required
+def cancel_my_reservation(reservation_id):
+    """Permet à un enseignant d'annuler/supprimer sa propre réservation."""
+    if _cancel_reservation(reservation_id, client_email=g.client["email"]):
+        flash(
+            "Votre réservation a été supprimée. Le créneau est de nouveau disponible.",
+            "success",
+        )
+    else:
+        flash("Réservation introuvable.", "warning")
+    return redirect(url_for("rdv.my_reservations"))
+
+
 @bp.route("/inscription", methods=("GET", "POST"))
 def client_register():
     """Creates a client account and signs the new client in."""
@@ -510,17 +597,21 @@ def client_register():
             db = get_db()
             try:
                 db.execute("BEGIN IMMEDIATE")
+                now = datetime.now().isoformat(timespec="seconds")
                 cursor = db.execute(
                     """
-                    INSERT INTO clients (nom, prenom, email, password_hash, date_inscription)
-                    VALUES (?, ?, ?, ?, ?)
+                    INSERT INTO clients (
+                        nom, prenom, email, password_hash, date_inscription, derniere_connexion
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?)
                     """,
                     (
                         values["nom"],
                         values["prenom"],
                         values["email"],
                         generate_password_hash(password),
-                        datetime.now().isoformat(timespec="seconds"),
+                        now,
+                        now,
                     ),
                 )
                 db.commit()
@@ -567,6 +658,17 @@ def client_login():
             and len(password) <= 128
             and check_password_hash(client["password_hash"], password)
         ):
+            try:
+                db = get_db()
+                db.execute(
+                    "UPDATE clients SET derniere_connexion = ? WHERE id = ?",
+                    (datetime.now().isoformat(timespec="seconds"), client["id"]),
+                )
+                db.commit()
+            except sqlite3.Error:
+                current_app.logger.exception(
+                    "Impossible de mettre à jour la dernière connexion enseignant."
+                )
             session.clear()
             session["client_id"] = client["id"]
             return redirect(_safe_client_redirect(next_url))
@@ -1071,23 +1173,113 @@ def admin_password_settings():
     )
 
 
-@bp.get("/admin/reservations")
-@admin_required
-def admin_reservations():
-    """Affiche les réservations reçues."""
-    reservations = get_db().execute(
+def _fetch_all_reservations():
+    """Returns all booked slots ordered chronologically."""
+    return get_db().execute(
         """
-        SELECT r.nom, r.prenom, r.contact, r.date_reservation,
+        SELECT r.id, r.nom, r.prenom, r.contact, r.date_reservation,
                c.date, c.jour, c.heure_debut, c.heure_fin
         FROM reservations AS r
         JOIN creneaux AS c ON c.id = r.creneau_id
         ORDER BY c.date, c.heure_debut
         """
     ).fetchall()
+
+
+@bp.get("/admin/reservations")
+@admin_required
+def admin_reservations():
+    """Affiche les réservations reçues."""
     return render_template(
         "admin_reservations.html",
-        reservations=reservations,
+        reservations=_fetch_all_reservations(),
         today=date.today().isoformat(),
+    )
+
+
+@bp.post("/admin/reservations/<int:reservation_id>/supprimer")
+@admin_required
+def admin_delete_reservation(reservation_id):
+    """Permet à l'administrateur de supprimer une réservation et libérer le créneau."""
+    if _cancel_reservation(reservation_id):
+        flash(
+            "La réservation a été supprimée et le créneau est de nouveau disponible.",
+            "success",
+        )
+    else:
+        flash("Réservation introuvable.", "warning")
+    return redirect(url_for("rdv.admin_reservations"))
+
+
+@bp.get("/admin/enseignants")
+@admin_required
+def admin_teachers():
+    """Affiche les comptes enseignants, leur dernière connexion et leurs réservations."""
+    teachers = get_db().execute(
+        """
+        SELECT c.id, c.nom, c.prenom, c.email, c.date_inscription,
+               c.derniere_connexion, c.peut_imprimer,
+               COUNT(r.id) AS reservations_count
+        FROM clients AS c
+        LEFT JOIN reservations AS r ON lower(r.contact) = lower(c.email)
+        GROUP BY c.id
+        ORDER BY c.nom, c.prenom, c.email
+        """
+    ).fetchall()
+    return render_template("admin_teachers.html", teachers=teachers)
+
+
+@bp.post("/admin/enseignants/<int:client_id>/privilege-impression")
+@admin_required
+def toggle_teacher_print_privilege(client_id):
+    """Accorde ou retire le privilège de consultation et d'impression d'un enseignant."""
+    db = get_db()
+    teacher = db.execute(
+        "SELECT id, prenom, nom, peut_imprimer FROM clients WHERE id = ?",
+        (client_id,),
+    ).fetchone()
+    if teacher is None:
+        flash("Compte enseignant introuvable.", "warning")
+        return redirect(url_for("rdv.admin_teachers"))
+
+    new_value = 0 if teacher["peut_imprimer"] else 1
+    try:
+        db.execute(
+            "UPDATE clients SET peut_imprimer = ? WHERE id = ?",
+            (new_value, client_id),
+        )
+        db.commit()
+    except sqlite3.Error:
+        db.rollback()
+        current_app.logger.exception(
+            "Échec de la mise à jour du privilège d'impression enseignant."
+        )
+        abort(500)
+
+    if new_value:
+        flash(
+            f"Le privilège d'impression a été accordé à "
+            f"{teacher['prenom']} {teacher['nom']}.",
+            "success",
+        )
+    else:
+        flash(
+            f"Le privilège d'impression a été retiré à "
+            f"{teacher['prenom']} {teacher['nom']}.",
+            "info",
+        )
+    return redirect(url_for("rdv.admin_teachers"))
+
+
+@bp.get("/impression/reservations")
+@print_privilege_required
+def teacher_print_reservations():
+    """Permet à un enseignant autorisé de consulter et d'imprimer les créneaux réservés."""
+    return render_template(
+        "print_reservations.html",
+        reservations=_fetch_all_reservations(),
+        today=date.today().isoformat(),
+        client=g.client,
     )
 
 
@@ -1148,7 +1340,12 @@ def create_new_database():
     current_db = get_db()
     current_admin_auth = _get_admin_auth()
     current_clients = current_db.execute(
-        "SELECT id, nom, prenom, email, password_hash, date_inscription FROM clients ORDER BY id"
+        """
+        SELECT id, nom, prenom, email, password_hash, date_inscription,
+               derniere_connexion, peut_imprimer
+        FROM clients
+        ORDER BY id
+        """
     ).fetchall()
     database_created = False
     database_activated = False
@@ -1176,8 +1373,11 @@ def create_new_database():
                 if current_clients:
                     new_connection.executemany(
                         """
-                        INSERT INTO clients (id, nom, prenom, email, password_hash, date_inscription)
-                        VALUES (?, ?, ?, ?, ?, ?)
+                        INSERT INTO clients (
+                            id, nom, prenom, email, password_hash, date_inscription,
+                            derniere_connexion, peut_imprimer
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         [
                             (
@@ -1187,6 +1387,8 @@ def create_new_database():
                                 row["email"],
                                 row["password_hash"],
                                 row["date_inscription"],
+                                row["derniere_connexion"],
+                                row["peut_imprimer"],
                             )
                             for row in current_clients
                         ],
@@ -1218,10 +1420,8 @@ def create_new_database():
     return redirect(url_for("rdv.admin_database_settings"))
 
 
-@bp.get("/admin/export-pdf")
-@admin_required
-def export_daily_pdf():
-    """Télécharge les réservations d'une journée au format PDF."""
+def _send_daily_pdf_response():
+    """Construit et envoie le PDF des réservations d'une journée."""
     raw_date = request.args.get("date", "")
     try:
         selected_date = date.fromisoformat(raw_date)
@@ -1328,6 +1528,20 @@ def export_daily_pdf():
         as_attachment=True,
         download_name=f"tirage-examens-{selected_date.isoformat()}.pdf",
     )
+
+
+@bp.get("/admin/export-pdf")
+@admin_required
+def export_daily_pdf():
+    """Télécharge les réservations d'une journée au format PDF."""
+    return _send_daily_pdf_response()
+
+
+@bp.get("/impression/export-pdf")
+@print_privilege_required
+def teacher_export_daily_pdf():
+    """Télécharge les réservations d'une journée au format PDF (enseignant autorisé)."""
+    return _send_daily_pdf_response()
 
 
 @bp.post("/admin/parametres")

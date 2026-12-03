@@ -31,6 +31,14 @@
                   Mes rendez-vous
                 </a>
               </li>
+              {% if client_can_print %}
+                <li>
+                  <a class="dropdown-item"
+                     href="{{ url_for('rdv.teacher_print_reservations') }}">
+                    Créneaux réservés (Impression)
+                  </a>
+                </li>
+              {% endif %}
               <li><hr class="dropdown-divider"></li>
               <li>
                 <form method="post" action="{{ url_for('rdv.client_logout') }}">

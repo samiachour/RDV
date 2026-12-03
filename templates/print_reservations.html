@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Créneaux réservés - Impression{% endblock %}
+{% block content %}
+  <div class="d-flex flex-column flex-sm-row align-items-sm-center
+              justify-content-between gap-3 mb-4">
+    <div>
+      <h1 class="h2 mb-1">Créneaux réservés (Impression)</h1>
+      <p class="text-secondary mb-0">
+        Accès autorisé pour {{ client.prenom }} {{ client.nom }}.
+        {{ reservations|length }} réservation(s) enregistrée(s).
+      </p>
+    </div>
+    <button class="btn btn-primary no-print flex-shrink-0" type="button"
+            onclick="window.print()">
+      Imprimer la liste
+    </button>
+  </div>
+
+  <form method="get" action="{{ url_for('rdv.teacher_export_daily_pdf') }}"
+        class="d-flex align-items-end flex-wrap gap-2 mb-3 no-print">
+    <div>
+      <label class="form-label mb-1" for="print-export-date">
+        Exporter les créneaux de tirage du
+      </label>
+      <input class="form-control" type="date" id="print-export-date" name="date"
+             value="{{ today }}" required>
+    </div>
+    <button class="btn btn-outline-primary" type="submit">Télécharger le PDF</button>
+  </form>
+
+  {% if reservations %}
+    <div class="table-responsive">
+      <table class="table table-striped align-middle">
+        <thead>
+          <tr>
+            <th>Date du tirage</th>
+            <th>Heure</th>
+            <th>Prénom</th>
+            <th>Nom</th>
+            <th>E-mail</th>
+            <th>Réservé le</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for reservation in reservations %}
+            <tr>
+              <td>{{ reservation.jour|capitalize }} {{ reservation.date }}</td>
+              <td>{{ reservation.heure_debut }} - {{ reservation.heure_fin }}</td>
+              <td>{{ reservation.prenom }}</td>
+              <td>{{ reservation.nom }}</td>
+              <td>{{ reservation.contact }}</td>
+              <td>{{ reservation.date_reservation }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="text-secondary">Aucune réservation pour le moment.</p>
+  {% endif %}
+{% endblock %}

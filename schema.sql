@@ -30,7 +30,10 @@ CREATE TABLE IF NOT EXISTS clients (
     prenom TEXT NOT NULL,
     email TEXT NOT NULL COLLATE NOCASE UNIQUE,
     password_hash TEXT NOT NULL,
-    date_inscription TEXT NOT NULL
+    date_inscription TEXT NOT NULL,
+    derniere_connexion TEXT NOT NULL DEFAULT '',
+    peut_imprimer INTEGER NOT NULL DEFAULT 0
+        CHECK (peut_imprimer IN (0, 1))
 );
 
 CREATE TABLE IF NOT EXISTS reinitialisations_mot_de_passe (

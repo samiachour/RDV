@@ -32,6 +32,8 @@
   </div>
   <a class="btn btn-outline-primary"
      href="{{ url_for('rdv.admin_reservations') }}">Réservations reçues</a>
+  <a class="btn btn-outline-primary"
+     href="{{ url_for('rdv.admin_teachers') }}">Enseignants</a>
   <form method="post" action="{{ url_for('rdv.admin_logout') }}">
     <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
     <button class="btn btn-outline-secondary" type="submit">Déconnexion</button>

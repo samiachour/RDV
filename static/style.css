@@ -287,3 +287,21 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+@media print {
+  body {
+    background: #fff !important;
+  }
+
+  .site-navbar,
+  .no-print,
+  .alert,
+  nav[aria-label="Menu administrateur"] {
+    display: none !important;
+  }
+
+  .page-content {
+    min-height: auto;
+    padding: 0 !important;
+  }
+}

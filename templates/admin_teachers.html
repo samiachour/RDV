@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Comptes enseignants{% endblock %}
+{% block content %}
+  <div class="mb-3">
+    <h1 class="h2 mb-1">Comptes enseignants</h1>
+    <p class="text-secondary mb-0">
+      {{ teachers|length }} compte(s) enregistré(s). Gérez ici le privilège de
+      consultation et d'impression des créneaux réservés.
+    </p>
+  </div>
+  {% include "admin_nav.html" %}
+  <section class="form-panel">
+    {% if teachers %}
+      <div class="table-responsive">
+        <table class="table table-striped align-middle mb-0">
+          <thead>
+            <tr>
+              <th>Nom</th>
+              <th>Prénom</th>
+              <th>E-mail</th>
+              <th>Inscrit le</th>
+              <th>Dernière connexion</th>
+              <th>Créneaux réservés</th>
+              <th>Privilège impression</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for teacher in teachers %}
+              <tr>
+                <td>{{ teacher.nom }}</td>
+                <td>{{ teacher.prenom }}</td>
+                <td>{{ teacher.email }}</td>
+                <td>{{ teacher.date_inscription }}</td>
+                <td>
+                  {% if teacher.derniere_connexion %}
+                    {{ teacher.derniere_connexion }}
+                  {% else %}
+                    <span class="text-secondary">Jamais</span>
+                  {% endif %}
+                </td>
+                <td>
+                  <span class="badge text-bg-primary">
+                    {{ teacher.reservations_count }}
+                  </span>
+                </td>
+                <td>
+                  <form method="post"
+                        action="{{ url_for(
+                          'rdv.toggle_teacher_print_privilege',
+                          client_id=teacher.id
+                        ) }}"
+                        class="d-inline-flex align-items-center gap-2">
+                    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                    {% if teacher.peut_imprimer %}
+                      <span class="badge text-bg-success">Autorisé</span>
+                      <button class="btn btn-sm btn-outline-secondary" type="submit">
+                        Retirer
+                      </button>
+                    {% else %}
+                      <span class="badge text-bg-light text-secondary border">Non</span>
+                      <button class="btn btn-sm btn-outline-primary" type="submit">
+                        Autoriser
+                      </button>
+                    {% endif %}
+                  </form>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="text-secondary mb-0">Aucun compte enseignant enregistré pour le moment.</p>
+    {% endif %}
+  </section>
+{% endblock %}

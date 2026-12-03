@@ -45,11 +45,35 @@ def close_db(_error=None):
         db.close()
 
 
+def _ensure_schema_columns(connection):
+    """Ajoute les colonnes manquantes sur une base existante sans perte de données."""
+    existing_cols = {
+        row[1]
+        for row in connection.execute("PRAGMA table_info(clients)").fetchall()
+    }
+    altered = False
+    if "derniere_connexion" not in existing_cols:
+        connection.execute(
+            "ALTER TABLE clients ADD COLUMN derniere_connexion TEXT NOT NULL DEFAULT ''"
+        )
+        altered = True
+    if "peut_imprimer" not in existing_cols:
+        connection.execute(
+            "ALTER TABLE clients ADD COLUMN peut_imprimer INTEGER NOT NULL DEFAULT 0 "
+            "CHECK (peut_imprimer IN (0, 1))"
+        )
+        altered = True
+    if altered:
+        connection.commit()
+
+
 def init_db():
     """Crée les tables à partir du schéma versionné avec le projet."""
     schema_path = Path(current_app.root_path) / "schema.sql"
+    db = get_db()
     with schema_path.open(encoding="utf-8") as schema_file:
-        get_db().executescript(schema_file.read())
+        db.executescript(schema_file.read())
+    _ensure_schema_columns(db)
 
 
 def initialize_database_file(database_path):
@@ -61,6 +85,7 @@ def initialize_database_file(database_path):
     connection = sqlite3.connect(database_path)
     try:
         connection.executescript(schema)
+        _ensure_schema_columns(connection)
     finally:
         connection.close()
 
