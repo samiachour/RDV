@@ -113,3 +113,19 @@ def send_password_reset_email(recipient, reset_url):
         "Si vous n'êtes pas à l'origine de cette demande, ignorez ce message."
     )
     _send_message(message)
+
+
+def send_admin_password_reset_email(recipient, reset_url):
+    """Sends a one-time password-reset link to the administrator recovery email."""
+    message = EmailMessage()
+    message["Subject"] = "Réinitialisation du mot de passe administrateur"
+    message["To"] = recipient
+    message.set_content(
+        "Une demande de réinitialisation du mot de passe administrateur "
+        "de l'application RDV a été reçue.\n\n"
+        "Pour choisir un nouveau mot de passe administrateur, ouvrez ce lien "
+        "(valable une heure) :\n"
+        f"{reset_url}\n\n"
+        "Si vous n'êtes pas à l'origine de cette demande, ignorez ce message."
+    )
+    _send_message(message)

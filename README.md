@@ -83,33 +83,17 @@ confirmée par courriel.
    $env:PASSWORD_RESET_BASE_URL = "https://rdv.exemple.org"
    ```
 
-   En Docker ou en Kubernetes, le mot de passe administrateur peut être lu depuis
-   un fichier monté avec Docker secrets, Kubernetes Secrets ou tout autre
-   volume de secrets :
+   En Docker ou en production, le mot de passe administrateur peut être stocké
+   directement sous forme hachée dans la base SQLite (`admin_auth`) via
+   l'interface (« Paramétrages -> Mot de passe »), la commande CLI
+   `flask --app app set-admin-password`, ou le lien de récupération
+   « Mot de passe oublié ? » envoyé à l'adresse statique configurée
+   (`ADMIN_RECOVERY_EMAIL`, par défaut `sami.achour.tn@gmail.com`).
 
-   ```text
-   ADMIN_PASSWORD_FILE=/run/secrets/admin_password
-   ```
-
-   Exemple Docker Compose :
-
-   ```yaml
-   services:
-     rdv:
-       environment:
-         ADMIN_PASSWORD_FILE: /run/secrets/admin_password
-       secrets:
-         - admin_password
-
-   secrets:
-     admin_password:
-       file: ./secrets/admin_password.txt
-   ```
-
-   Le fichier doit contenir uniquement le mot de passe. Si
-   `ADMIN_PASSWORD_FILE` pointe vers un fichier absent ou illisible,
-   l'application utilise `ADMIN_PASSWORD` comme solution de repli. Le fichier
-   secret a priorité sur la variable d'environnement.
+   Si aucun mot de passe n'est encore enregistré en base, l'application peut
+   utiliser `ADMIN_PASSWORD_FILE` ou `ADMIN_PASSWORD` pour la première
+   connexion d'initialisation. Le mot de passe enregistré en base a priorité
+   sur la variable d'environnement.
 
    `PASSWORD_RESET_BASE_URL` doit être l'URL publique de l'application et
    permet de générer des liens de récupération fiables dans les courriels.

@@ -41,6 +41,7 @@ from database import (
 from mailer import (
     MailDeliveryError,
     encrypt_smtp_password,
+    send_admin_password_reset_email,
     send_confirmation_email,
     send_password_reset_email,
 )
@@ -130,6 +131,80 @@ def _find_password_reset_token(token):
         """
         SELECT client_id, expires_at
         FROM reinitialisations_mot_de_passe
+        WHERE token_hash = ?
+        """,
+        (token_hash,),
+    ).fetchone()
+    if reset is None:
+        return None
+    if datetime.fromisoformat(reset["expires_at"]) <= datetime.now(timezone.utc):
+        return None
+    return reset
+
+
+def _build_external_reset_url(endpoint, token):
+    """Builds the public URL used in password-reset emails."""
+    reset_path = url_for(endpoint, token=token)
+    public_base_url = current_app.config.get("PASSWORD_RESET_BASE_URL")
+    if public_base_url:
+        return f"{public_base_url.rstrip('/')}{reset_path}"
+    return url_for(endpoint, token=token, _external=True)
+
+
+def _get_admin_auth():
+    """Returns the persisted admin authentication row when present."""
+    try:
+        return get_db().execute(
+            "SELECT password_hash, recovery_email, updated_at FROM admin_auth WHERE id = 1"
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return None
+
+
+def _get_admin_recovery_email():
+    """Returns the static administrator recovery email address."""
+    configured = current_app.config.get("ADMIN_RECOVERY_EMAIL")
+    if configured:
+        return configured
+    row = _get_admin_auth()
+    if row and row["recovery_email"]:
+        return row["recovery_email"]
+    return "sami.achour.tn@gmail.com"
+
+
+def _mask_email(email):
+    """Masks an email address for display on unauthenticated pages."""
+    local_part, _, domain = email.partition("@")
+    if not domain:
+        return "***"
+    prefix = local_part[:2] if len(local_part) > 2 else local_part[:1]
+    return f"{prefix}***@{domain}"
+
+
+def _verify_admin_password(password):
+    """Checks the password against the stored hash, falling back to bootstrap config."""
+    row = _get_admin_auth()
+    stored_hash = row["password_hash"] if row is not None else ""
+    if stored_hash:
+        return check_password_hash(stored_hash, password)
+
+    configured_password = current_app.config.get("ADMIN_PASSWORD")
+    if not configured_password:
+        return None
+    return hmac.compare_digest(
+        password.encode("utf-8"), str(configured_password).encode("utf-8")
+    )
+
+
+def _find_admin_password_reset_token(token):
+    """Returns a valid admin reset token row when active and unexpired."""
+    if not token or len(token) > 128:
+        return None
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    reset = get_db().execute(
+        """
+        SELECT id, expires_at
+        FROM admin_password_resets
         WHERE token_hash = ?
         """,
         (token_hash,),
@@ -488,17 +563,7 @@ def forgot_password():
                     ),
                 )
                 db.commit()
-                reset_path = url_for("rdv.reset_password", token=token)
-                public_base_url = current_app.config.get("PASSWORD_RESET_BASE_URL")
-                reset_url = (
-                    f"{public_base_url.rstrip('/')}{reset_path}"
-                    if public_base_url
-                    else url_for(
-                        "rdv.reset_password",
-                        token=token,
-                        _external=True,
-                    )
-                )
+                reset_url = _build_external_reset_url("rdv.reset_password", token)
                 try:
                     send_password_reset_email(client["email"], reset_url)
                 except MailDeliveryError:
@@ -684,26 +749,152 @@ def reserve(slot_id):
 
 @bp.route("/admin", methods=("GET", "POST"))
 def admin_login():
-    """Authentifie l'administrateur avec le secret configuré."""
+    """Authentifie l'administrateur avec le mot de passe stocké ou configuré."""
     if session.get("admin_authenticated"):
         return redirect(url_for("rdv.admin_dashboard"))
 
     if request.method == "POST":
-        configured_password = current_app.config.get("ADMIN_PASSWORD")
-        if not configured_password:
-            current_app.logger.error("La variable ADMIN_PASSWORD n'est pas configurée.")
+        password = request.form.get("password", "")
+        verified = _verify_admin_password(password)
+        if verified is None:
+            current_app.logger.error(
+                "Aucun mot de passe administrateur n'est configuré."
+            )
             abort(503, description="L'accès administrateur n'est pas configuré.")
 
-        password = request.form.get("password", "")
-        if hmac.compare_digest(
-            password.encode("utf-8"), str(configured_password).encode("utf-8")
-        ):
+        if verified:
             session.clear()
             session["admin_authenticated"] = True
             return redirect(url_for("rdv.admin_dashboard"))
         flash("Mot de passe incorrect.", "danger")
 
     return render_template("admin_login.html")
+
+
+@bp.route("/admin/mot-de-passe-oublie", methods=("GET", "POST"))
+def admin_forgot_password():
+    """Envoie un lien de réinitialisation vers l'e-mail administrateur statique."""
+    if session.get("admin_authenticated"):
+        return redirect(url_for("rdv.admin_password_settings"))
+
+    recovery_email = _get_admin_recovery_email()
+    if request.method == "POST":
+        token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        now = datetime.now(timezone.utc)
+        db = get_db()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM admin_password_resets")
+            db.execute(
+                """
+                INSERT INTO admin_password_resets (id, token_hash, created_at, expires_at)
+                VALUES (1, ?, ?, ?)
+                """,
+                (
+                    token_hash,
+                    now.isoformat(timespec="seconds"),
+                    (now + timedelta(hours=1)).isoformat(timespec="seconds"),
+                ),
+            )
+            db.commit()
+        except sqlite3.Error:
+            db.rollback()
+            current_app.logger.exception(
+                "Échec de la création du jeton de réinitialisation administrateur."
+            )
+            abort(500)
+
+        reset_url = _build_external_reset_url("rdv.admin_reset_password", token)
+        try:
+            send_admin_password_reset_email(recovery_email, reset_url)
+        except MailDeliveryError:
+            current_app.logger.exception(
+                "Échec de l'envoi du lien de réinitialisation administrateur."
+            )
+            flash(
+                "Impossible d'envoyer l'e-mail de réinitialisation pour le moment. "
+                "Vérifiez les paramètres SMTP.",
+                "danger",
+            )
+            return redirect(url_for("rdv.admin_forgot_password"))
+
+        flash(
+            "Un lien de réinitialisation vient d'être envoyé à l'adresse "
+            f"administrateur configurée ({_mask_email(recovery_email)}).",
+            "info",
+        )
+        return redirect(url_for("rdv.admin_login"))
+
+    return render_template(
+        "admin_forgot_password.html",
+        masked_recovery_email=_mask_email(recovery_email),
+    )
+
+
+@bp.route("/admin/reinitialiser-mot-de-passe/<token>", methods=("GET", "POST"))
+def admin_reset_password(token):
+    """Réinitialise le mot de passe administrateur stocké via le jeton reçu."""
+    reset = _find_admin_password_reset_token(token)
+    error = None
+
+    if request.method == "POST":
+        password = request.form.get("password", "")
+        password_confirmation = request.form.get("password_confirmation", "")
+        if reset is None:
+            flash(
+                "Ce lien est invalide ou expiré. Demandez un nouveau lien.",
+                "warning",
+            )
+            return redirect(url_for("rdv.admin_forgot_password"))
+        if len(password) < 10 or len(password) > 128:
+            error = "Le mot de passe doit contenir entre 10 et 128 caractères."
+        elif password != password_confirmation:
+            error = "Les mots de passe ne correspondent pas."
+        else:
+            db = get_db()
+            password_hash = generate_password_hash(password)
+            now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            try:
+                db.execute("BEGIN IMMEDIATE")
+                reset = _find_admin_password_reset_token(token)
+                if reset is None:
+                    db.rollback()
+                    flash(
+                        "Ce lien est invalide ou expiré. Demandez un nouveau lien.",
+                        "warning",
+                    )
+                    return redirect(url_for("rdv.admin_forgot_password"))
+                db.execute(
+                    """
+                    UPDATE admin_auth
+                    SET password_hash = ?, updated_at = ?
+                    WHERE id = 1
+                    """,
+                    (password_hash, now),
+                )
+                db.execute("DELETE FROM admin_password_resets")
+                db.commit()
+            except sqlite3.Error:
+                db.rollback()
+                current_app.logger.exception(
+                    "Échec de la réinitialisation du mot de passe administrateur."
+                )
+                abort(500)
+
+            session.clear()
+            flash(
+                "Le mot de passe administrateur a été modifié. Vous pouvez vous connecter.",
+                "success",
+            )
+            return redirect(url_for("rdv.admin_login"))
+
+    return render_template(
+        "admin_reset_password.html",
+        error=error,
+        token=token,
+        valid_token=reset is not None,
+    )
 
 
 @bp.get("/admin/tableau-de-bord")
@@ -767,6 +958,62 @@ def admin_database_settings():
     return render_template(
         "admin_database_settings.html",
         active_database=get_database_path().name,
+    )
+
+
+@bp.route("/admin/parametres/mot-de-passe", methods=("GET", "POST"))
+@admin_required
+def admin_password_settings():
+    """Permet de modifier et stocker le mot de passe administrateur en base."""
+    auth_row = _get_admin_auth()
+    has_stored_password = bool(auth_row and auth_row["password_hash"])
+    recovery_email = _get_admin_recovery_email()
+    error = None
+
+    if request.method == "POST":
+        current_password = request.form.get("current_password", "")
+        new_password = request.form.get("new_password", "")
+        password_confirmation = request.form.get("password_confirmation", "")
+
+        if not _verify_admin_password(current_password):
+            error = "Le mot de passe actuel est incorrect."
+        elif len(new_password) < 10 or len(new_password) > 128:
+            error = "Le nouveau mot de passe doit contenir entre 10 et 128 caractères."
+        elif new_password != password_confirmation:
+            error = "Les nouveaux mots de passe ne correspondent pas."
+        else:
+            db = get_db()
+            now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            try:
+                db.execute(
+                    """
+                    UPDATE admin_auth
+                    SET password_hash = ?, updated_at = ?
+                    WHERE id = 1
+                    """,
+                    (generate_password_hash(new_password), now),
+                )
+                db.execute("DELETE FROM admin_password_resets")
+                db.commit()
+            except sqlite3.Error:
+                db.rollback()
+                current_app.logger.exception(
+                    "Échec de la mise à jour du mot de passe administrateur."
+                )
+                abort(500)
+
+            flash(
+                "Le mot de passe administrateur a été enregistré en base de données.",
+                "success",
+            )
+            return redirect(url_for("rdv.admin_password_settings"))
+
+    return render_template(
+        "admin_password_settings.html",
+        has_stored_password=has_stored_password,
+        updated_at=auth_row["updated_at"] if auth_row else "",
+        recovery_email=recovery_email,
+        error=error,
     )
 
 
@@ -844,6 +1091,7 @@ def create_new_database():
         flash("Une base porte déjà ce nom. Choisissez un autre nom.", "danger")
         return redirect(url_for("rdv.admin_database_settings"))
 
+    current_admin_auth = _get_admin_auth()
     database_created = False
     database_activated = False
     try:
@@ -851,6 +1099,24 @@ def create_new_database():
             pass
         database_created = True
         initialize_database_file(new_database_path)
+        if current_admin_auth is not None and current_admin_auth["password_hash"]:
+            new_connection = sqlite3.connect(new_database_path)
+            try:
+                new_connection.execute(
+                    """
+                    UPDATE admin_auth
+                    SET password_hash = ?, recovery_email = ?, updated_at = ?
+                    WHERE id = 1
+                    """,
+                    (
+                        current_admin_auth["password_hash"],
+                        current_admin_auth["recovery_email"],
+                        current_admin_auth["updated_at"],
+                    ),
+                )
+                new_connection.commit()
+            finally:
+                new_connection.close()
         backup_path = _create_current_database_backup()
         set_active_database(new_database_path.name)
         database_activated = True

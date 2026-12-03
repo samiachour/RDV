@@ -64,3 +64,20 @@ CREATE TABLE IF NOT EXISTS parametres_mailing (
 );
 
 INSERT OR IGNORE INTO parametres_mailing (id) VALUES (1);
+
+CREATE TABLE IF NOT EXISTS admin_auth (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    password_hash TEXT NOT NULL DEFAULT '',
+    recovery_email TEXT NOT NULL DEFAULT 'sami.achour.tn@gmail.com',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+
+INSERT OR IGNORE INTO admin_auth (id, recovery_email)
+VALUES (1, 'sami.achour.tn@gmail.com');
+
+CREATE TABLE IF NOT EXISTS admin_password_resets (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);

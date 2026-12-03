@@ -4,10 +4,12 @@ import os
 import re
 import secrets
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 import click
 from flask import current_app, g
+from werkzeug.security import generate_password_hash
 
 DATABASE_FILENAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.sqlite")
 
@@ -116,9 +118,10 @@ def set_active_database(filename):
 
 
 def init_app(app):
-    """Enregistre le nettoyage de connexion et la commande CLI init-db."""
+    """Enregistre le nettoyage de connexion et les commandes CLI."""
     app.teardown_appcontext(close_db)
     app.cli.add_command(init_db_command)
+    app.cli.add_command(set_admin_password_command)
 
 
 @click.command("init-db")
@@ -126,3 +129,28 @@ def init_db_command():
     """Initialise la base configurée dans l'application."""
     init_db()
     click.echo("Base de données initialisée.")
+
+
+@click.command("set-admin-password")
+@click.option("--password", prompt=True, hide_input=True, confirmation_prompt=True)
+def set_admin_password_command(password):
+    """Définit et stocke le mot de passe administrateur haché en base."""
+    if len(password) < 10 or len(password) > 128:
+        raise click.ClickException(
+            "Le mot de passe doit contenir entre 10 et 128 caractères."
+        )
+    init_db()
+    db = get_db()
+    db.execute(
+        """
+        UPDATE admin_auth
+        SET password_hash = ?, updated_at = ?
+        WHERE id = 1
+        """,
+        (
+            generate_password_hash(password),
+            datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        ),
+    )
+    db.commit()
+    click.echo("Mot de passe administrateur enregistré en base de données.")

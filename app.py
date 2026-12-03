@@ -34,6 +34,9 @@ def create_app(test_config=None):
     app.config.from_mapping(
         SECRET_KEY=os.environ.get("SECRET_KEY") or os.urandom(32),
         ADMIN_PASSWORD=admin_password,
+        ADMIN_RECOVERY_EMAIL=(
+            os.environ.get("ADMIN_RECOVERY_EMAIL") or "sami.achour.tn@gmail.com"
+        ),
         SMTP_CREDENTIALS_KEY=os.environ.get("SMTP_CREDENTIALS_KEY"),
         PASSWORD_RESET_BASE_URL=os.environ.get("PASSWORD_RESET_BASE_URL"),
         SMTP_TIMEOUT=10,

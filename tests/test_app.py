@@ -879,6 +879,138 @@ class RDVApplicationTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 503)
 
+    def test_admin_can_change_password_and_login_without_env_var(self):
+        self._login_admin()
+        page = self.client.get("/admin/parametres/mot-de-passe")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"sami.achour.tn@gmail.com", page.data)
+
+        updated = self.client.post(
+            "/admin/parametres/mot-de-passe",
+            data={
+                "_csrf_token": self._csrf_token(page),
+                "current_password": "Mot-de-passe-éprouvé",
+                "new_password": "Nouveau-mot-de-passe-admin",
+                "password_confirmation": "Nouveau-mot-de-passe-admin",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(updated.status_code, 200)
+        self.assertIn(b"enregistr", updated.data)
+
+        self.app.config["ADMIN_PASSWORD"] = None
+        logout_page = self.client.get("/admin/tableau-de-bord")
+        self.client.post(
+            "/admin/deconnexion",
+            data={"_csrf_token": self._csrf_token(logout_page)},
+        )
+
+        old_attempt = self.client.post(
+            "/admin",
+            data={
+                "_csrf_token": self._csrf_token(self.client.get("/admin")),
+                "password": "Mot-de-passe-éprouvé",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"Mot de passe incorrect", old_attempt.data)
+
+        new_attempt = self.client.post(
+            "/admin",
+            data={
+                "_csrf_token": self._csrf_token(self.client.get("/admin")),
+                "password": "Nouveau-mot-de-passe-admin",
+            },
+        )
+        self.assertEqual(new_attempt.status_code, 302)
+        self.assertTrue(new_attempt.headers["Location"].endswith("/admin/tableau-de-bord"))
+
+    def test_admin_password_reset_via_static_recovery_email(self):
+        forgot_page = self.client.get("/admin/mot-de-passe-oublie")
+        self.assertEqual(forgot_page.status_code, 200)
+
+        with patch("routes.send_admin_password_reset_email") as send_reset:
+            response = self.client.post(
+                "/admin/mot-de-passe-oublie",
+                data={"_csrf_token": self._csrf_token(forgot_page)},
+                follow_redirects=True,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        send_reset.assert_called_once()
+        recipient, reset_url = send_reset.call_args.args
+        self.assertEqual(recipient, "sami.achour.tn@gmail.com")
+        reset_path = reset_url.split("://", 1)[1].split("/", 1)[1]
+        reset_path = "/" + reset_path
+
+        reset_page = self.client.get(reset_path)
+        self.assertEqual(reset_page.status_code, 200)
+
+        saved = self.client.post(
+            reset_path,
+            data={
+                "_csrf_token": self._csrf_token(reset_page),
+                "password": "Admin-recupere-2026!",
+                "password_confirmation": "Admin-recupere-2026!",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(saved.status_code, 200)
+
+        self.app.config["ADMIN_PASSWORD"] = None
+        login_page = self.client.get("/admin")
+        login_resp = self.client.post(
+            "/admin",
+            data={
+                "_csrf_token": self._csrf_token(login_page),
+                "password": "Admin-recupere-2026!",
+            },
+        )
+        self.assertEqual(login_resp.status_code, 302)
+
+        reused = self.client.get(reset_path)
+        self.assertIn(b"invalide ou a expir", reused.data)
+
+    def test_admin_stored_password_persists_across_new_database_switch(self):
+        self._login_admin()
+        page = self.client.get("/admin/parametres/mot-de-passe")
+        self.client.post(
+            "/admin/parametres/mot-de-passe",
+            data={
+                "_csrf_token": self._csrf_token(page),
+                "current_password": "Mot-de-passe-éprouvé",
+                "new_password": "Mot-persistant-2026!",
+                "password_confirmation": "Mot-persistant-2026!",
+            },
+        )
+
+        db_page = self.client.get("/admin/parametres/base-de-donnees")
+        switch_resp = self.client.post(
+            "/admin/base-de-donnees/nouvelle",
+            data={
+                "_csrf_token": self._csrf_token(db_page),
+                "database_name": "nouvelle-admin-2026",
+                "confirm_switch": "yes",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(switch_resp.status_code, 200)
+
+        self.app.config["ADMIN_PASSWORD"] = None
+        logout_page = self.client.get("/admin/tableau-de-bord")
+        self.client.post(
+            "/admin/deconnexion",
+            data={"_csrf_token": self._csrf_token(logout_page)},
+        )
+        login_resp = self.client.post(
+            "/admin",
+            data={
+                "_csrf_token": self._csrf_token(self.client.get("/admin")),
+                "password": "Mot-persistant-2026!",
+            },
+        )
+        self.assertEqual(login_resp.status_code, 302)
+
 
 if __name__ == "__main__":
     unittest.main()
