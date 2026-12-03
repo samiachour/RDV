@@ -1044,6 +1044,78 @@ class RDVApplicationTests(unittest.TestCase):
         self.assertEqual(my_res.status_code, 200)
         self.assertIn(b"pas encore de rendez-vous", my_res.data)
 
+    def test_admin_can_create_slot_range(self):
+        self._login_admin()
+        page = self.client.get("/admin/tableau-de-bord")
+        slot_date = (date.today() + timedelta(days=12)).isoformat()
+        response = self.client.post(
+            "/admin/creneaux/plage",
+            data={
+                "_csrf_token": self._csrf_token(page),
+                "date": slot_date,
+                "heure_debut": "09:00",
+                "heure_fin": "10:45",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"3 cr", response.data)
+        self.assertIn(b"09:00 - 09:30", response.data)
+        self.assertIn(b"09:30 - 10:00", response.data)
+        self.assertIn(b"10:00 - 10:30", response.data)
+        self.assertNotIn(b"10:30 - 11:00", response.data)
+
+    def test_admin_slot_range_skips_overlapping_slots(self):
+        self._login_admin()
+        self._create_slot(start="09:30", day_offset=12)
+
+        page = self.client.get("/admin/tableau-de-bord")
+        slot_date = (date.today() + timedelta(days=12)).isoformat()
+        response = self.client.post(
+            "/admin/creneaux/plage",
+            data={
+                "_csrf_token": self._csrf_token(page),
+                "date": slot_date,
+                "heure_debut": "09:00",
+                "heure_fin": "10:30",
+            },
+            follow_redirects=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"2 cr", response.data)
+        self.assertIn(b"1 ignor", response.data)
+        self.assertIn(b"09:00 - 09:30", response.data)
+        self.assertIn(b"10:00 - 10:30", response.data)
+
+    def test_admin_slot_range_rejects_invalid_bounds(self):
+        self._login_admin()
+        page = self.client.get("/admin/tableau-de-bord")
+        slot_date = (date.today() + timedelta(days=12)).isoformat()
+
+        reversed_resp = self.client.post(
+            "/admin/creneaux/plage",
+            data={
+                "_csrf_token": self._csrf_token(page),
+                "date": slot_date,
+                "heure_debut": "11:00",
+                "heure_fin": "10:00",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"post\xc3\xa9rieure", reversed_resp.data)
+
+        short_resp = self.client.post(
+            "/admin/creneaux/plage",
+            data={
+                "_csrf_token": self._csrf_token(reversed_resp),
+                "date": slot_date,
+                "heure_debut": "09:00",
+                "heure_fin": "09:20",
+            },
+            follow_redirects=True,
+        )
+        self.assertIn(b"trop courte", short_resp.data)
+
 
 if __name__ == "__main__":
     unittest.main()

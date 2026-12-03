@@ -10,8 +10,8 @@
   {% include "admin_nav.html" %}
 
   <div class="row g-4">
-    <div class="col-lg-5">
-      <section class="form-panel h-100">
+    <div class="col-lg-5 d-flex flex-column gap-4">
+      <section class="form-panel">
         <h2 class="h5">Ajouter un créneau</h2>
         <p class="text-secondary">
           Durée actuelle : {{ slot_duration }} minute(s).
@@ -30,6 +30,36 @@
           </div>
           <div class="col-12">
             <button class="btn btn-primary" type="submit">Ajouter le créneau</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="form-panel">
+        <h2 class="h5">Ajouter une plage de créneaux</h2>
+        <p class="text-secondary">
+          Génère automatiquement des créneaux de {{ slot_duration }} minute(s)
+          entre l'heure de début et l'heure de fin.
+        </p>
+        <form method="post" action="{{ url_for('rdv.create_slot_range') }}" class="row g-3">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <div class="col-12">
+            <label class="form-label" for="range_date">Date</label>
+            <input class="form-control" type="date" id="range_date" name="date" required>
+          </div>
+          <div class="col-sm-6">
+            <label class="form-label" for="range_heure_debut">Heure de début</label>
+            <input class="form-control" type="time" id="range_heure_debut"
+                   name="heure_debut" required>
+          </div>
+          <div class="col-sm-6">
+            <label class="form-label" for="range_heure_fin">Heure de fin</label>
+            <input class="form-control" type="time" id="range_heure_fin"
+                   name="heure_fin" required>
+          </div>
+          <div class="col-12">
+            <button class="btn btn-outline-primary" type="submit">
+              Ajouter les créneaux
+            </button>
           </div>
         </form>
       </section>

@@ -216,35 +216,89 @@ def _find_admin_password_reset_token(token):
     return reset
 
 
-def _read_slot_form():
-    """Valide la date et l'heure de début, puis calcule la fin du créneau."""
+def _parse_slot_date_and_duration():
+    """Valide la date commune d'un créneau et lit la durée configurée."""
     raw_date = request.form.get("date", "").strip()
-    start = request.form.get("heure_debut", "").strip()
-
     try:
         slot_date = datetime.strptime(raw_date, "%Y-%m-%d").date()
-        start_time = datetime.strptime(start, "%H:%M").time()
     except ValueError:
-        return None, "Veuillez saisir une date et une heure de début valides."
+        return None, None, "Veuillez saisir une date valide."
 
     if slot_date < date.today():
-        return None, "La date du créneau ne peut pas être dans le passé."
+        return None, None, "La date du créneau ne peut pas être dans le passé."
 
     duration = get_db().execute(
         "SELECT duree_creneau_minutes FROM parametres WHERE id = 1"
     ).fetchone()["duree_creneau_minutes"]
+    return slot_date, duration, None
+
+
+def _build_slot_entry(slot_date, start_dt, end_dt):
+    """Construit la représentation normalisée d'un créneau."""
+    return {
+        "date": slot_date.isoformat(),
+        "jour": JOURS_FR[slot_date.weekday()],
+        "heure_debut": start_dt.strftime("%H:%M"),
+        "heure_fin": end_dt.strftime("%H:%M"),
+    }
+
+
+def _read_slot_form():
+    """Valide la date et l'heure de début, puis calcule la fin du créneau."""
+    start = request.form.get("heure_debut", "").strip()
+    slot_date, duration, error = _parse_slot_date_and_duration()
+    if error:
+        if "date valide" in error:
+            return None, "Veuillez saisir une date et une heure de début valides."
+        return None, error
+
+    try:
+        start_time = datetime.strptime(start, "%H:%M").time()
+    except ValueError:
+        return None, "Veuillez saisir une date et une heure de début valides."
+
     start_datetime = datetime.combine(slot_date, start_time)
     end_datetime = start_datetime + timedelta(minutes=duration)
     if end_datetime.date() != slot_date:
         return None, "Le créneau doit se terminer avant minuit."
 
-    slot = {
-        "date": slot_date.isoformat(),
-        "jour": JOURS_FR[slot_date.weekday()],
-        "heure_debut": start_time.strftime("%H:%M"),
-        "heure_fin": end_datetime.strftime("%H:%M"),
-    }
-    return slot, None
+    return _build_slot_entry(slot_date, start_datetime, end_datetime), None
+
+
+def _read_slot_range_form():
+    """Valide une plage horaire et génère tous les créneaux successifs."""
+    start = request.form.get("heure_debut", "").strip()
+    end = request.form.get("heure_fin", "").strip()
+    slot_date, duration, error = _parse_slot_date_and_duration()
+    if error:
+        if "date valide" in error:
+            return None, "Veuillez saisir une date, une heure de début et une heure de fin valides."
+        return None, error
+
+    try:
+        start_time = datetime.strptime(start, "%H:%M").time()
+        end_time = datetime.strptime(end, "%H:%M").time()
+    except ValueError:
+        return None, "Veuillez saisir une date, une heure de début et une heure de fin valides."
+
+    if end_time <= start_time:
+        return None, "L'heure de fin doit être postérieure à l'heure de début."
+
+    delta = timedelta(minutes=duration)
+    cursor = datetime.combine(slot_date, start_time)
+    range_end = datetime.combine(slot_date, end_time)
+    slots = []
+    while cursor + delta <= range_end:
+        slot_end = cursor + delta
+        slots.append(_build_slot_entry(slot_date, cursor, slot_end))
+        cursor = slot_end
+
+    if not slots:
+        return None, (
+            f"La plage horaire est trop courte pour la durée configurée "
+            f"({duration} minute(s))."
+        )
+    return slots, None
 
 
 @bp.get("/")
@@ -1448,6 +1502,81 @@ def create_slot():
         abort(500)
 
     flash("Le créneau a été ajouté.", "success")
+    return redirect(url_for("rdv.admin_dashboard"))
+
+
+@bp.post("/admin/creneaux/plage")
+@admin_required
+def create_slot_range():
+    """Ajoute systématiquement tous les créneaux sans chevauchement d'une plage horaire."""
+    slots, error = _read_slot_range_form()
+    if error:
+        flash(error, "danger")
+        return redirect(url_for("rdv.admin_dashboard"))
+
+    db = get_db()
+    added_count = 0
+    skipped_count = 0
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        existing = db.execute(
+            "SELECT heure_debut, heure_fin FROM creneaux WHERE date = ?",
+            (slots[0]["date"],),
+        ).fetchall()
+        existing_ranges = [
+            (row["heure_debut"], row["heure_fin"]) for row in existing
+        ]
+
+        to_insert = []
+        for slot in slots:
+            overlaps = any(
+                ex_start < slot["heure_fin"] and ex_end > slot["heure_debut"]
+                for ex_start, ex_end in existing_ranges
+            )
+            if overlaps:
+                skipped_count += 1
+                continue
+            existing_ranges.append((slot["heure_debut"], slot["heure_fin"]))
+            to_insert.append(
+                (
+                    slot["date"],
+                    slot["jour"],
+                    f'{slot["heure_debut"]} - {slot["heure_fin"]}',
+                    slot["heure_debut"],
+                    slot["heure_fin"],
+                )
+            )
+
+        if not to_insert:
+            db.rollback()
+            flash(
+                "Tous les créneaux de cette plage chevauchent des créneaux déjà définis.",
+                "danger",
+            )
+            return redirect(url_for("rdv.admin_dashboard"))
+
+        db.executemany(
+            """
+            INSERT INTO creneaux (date, jour, periode, heure_debut, heure_fin, statut)
+            VALUES (?, ?, ?, ?, ?, 'disponible')
+            """,
+            to_insert,
+        )
+        added_count = len(to_insert)
+        db.commit()
+    except sqlite3.Error:
+        db.rollback()
+        current_app.logger.exception("Échec de la création de la plage de créneaux.")
+        abort(500)
+
+    if skipped_count:
+        flash(
+            f"{added_count} créneau(x) ajouté(s) "
+            f"({skipped_count} ignoré(s) car en chevauchement).",
+            "success",
+        )
+    else:
+        flash(f"{added_count} créneau(x) ajouté(s).", "success")
     return redirect(url_for("rdv.admin_dashboard"))
 
 
