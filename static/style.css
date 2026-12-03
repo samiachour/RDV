@@ -233,6 +233,84 @@ body {
   color: var(--rdv-muted);
 }
 
+.calendar-panel {
+  padding: 1.35rem;
+}
+
+.rdv-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+
+.rdv-cal-head {
+  text-align: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--rdv-muted);
+  text-transform: uppercase;
+  padding-bottom: 0.25rem;
+}
+
+.rdv-cal-day {
+  aspect-ratio: 1 / 1;
+  border-radius: 0.65rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-decoration: none;
+  line-height: 1.1;
+}
+
+.rdv-cal-out {
+  color: #cbd5e1;
+}
+
+.rdv-cal-empty {
+  color: #8b9aa6;
+  background: #f8fafc;
+}
+
+.rdv-cal-avail {
+  background: #eaf3f8;
+  color: #285d7d;
+  border: 1px solid #b6ccda;
+  transition: transform 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.rdv-cal-avail:hover {
+  background: #dcebf3;
+  color: #1f4d6a;
+  transform: translateY(-1px);
+}
+
+.rdv-cal-avail.rdv-cal-selected {
+  background: #4c87ad;
+  color: #fff;
+  border-color: #4c87ad;
+  box-shadow: 0 4px 10px rgba(76, 135, 173, 0.25);
+}
+
+.rdv-cal-count {
+  font-size: 0.65rem;
+  font-weight: 700;
+  opacity: 0.85;
+  margin-top: 2px;
+}
+
+.rdv-cal-dot {
+  display: inline-block;
+  width: 0.65rem;
+  height: 0.65rem;
+  border-radius: 50%;
+  background: #4c87ad;
+  vertical-align: middle;
+  margin-right: 0.25rem;
+}
+
 @media (max-width: 767.98px) {
   .site-navbar-inner {
     min-height: auto;

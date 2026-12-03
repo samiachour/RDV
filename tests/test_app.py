@@ -1216,6 +1216,30 @@ class RDVApplicationTests(unittest.TestCase):
         self.assertEqual(revoke.status_code, 200)
         self.assertEqual(customer.get("/impression/reservations").status_code, 403)
 
+    def test_index_calendar_filters_slots_by_date_and_clears_filter(self):
+        self._login_admin()
+        self._create_slot(start="09:00", day_offset=10)
+        self._create_slot(start="11:00", day_offset=11)
+
+        date_one = (date.today() + timedelta(days=10)).isoformat()
+        date_two = (date.today() + timedelta(days=11)).isoformat()
+
+        unfiltered = self.client.get("/")
+        self.assertEqual(unfiltered.status_code, 200)
+        self.assertIn(date_one.encode(), unfiltered.data)
+        self.assertIn(date_two.encode(), unfiltered.data)
+        self.assertIn(b"Tous les cr", unfiltered.data)
+
+        filtered = self.client.get(f"/?date={date_one}")
+        self.assertEqual(filtered.status_code, 200)
+        self.assertIn(b"09:00 - 09:30", filtered.data)
+        self.assertNotIn(b"11:00 - 11:30", filtered.data)
+
+        invalid_filter = self.client.get("/?date=invalid-date")
+        self.assertEqual(invalid_filter.status_code, 200)
+        self.assertIn(b"09:00 - 09:30", invalid_filter.data)
+        self.assertIn(b"11:00 - 11:30", invalid_filter.data)
+
 
 if __name__ == "__main__":
     unittest.main()

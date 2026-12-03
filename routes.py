@@ -1,5 +1,6 @@
 """Routes publiques et administration du tirage des examens."""
 
+import calendar
 import hashlib
 import hmac
 import re
@@ -331,10 +332,86 @@ def _read_slot_range_form():
     return slots, None
 
 
+MOIS_FR = (
+    "",
+    "Janvier",
+    "Février",
+    "Mars",
+    "Avril",
+    "Mai",
+    "Juin",
+    "Juillet",
+    "Août",
+    "Septembre",
+    "Octobre",
+    "Novembre",
+    "Décembre",
+)
+
+
+def _build_index_calendar(all_slots, selected_date, requested_month):
+    """Construit la grille mensuelle et les compteurs pour le filtrage par date."""
+    counts_by_date = {}
+    for slot in all_slots:
+        counts_by_date[slot["date"]] = counts_by_date.get(slot["date"], 0) + 1
+
+    sorted_dates = sorted(counts_by_date)
+    slot_months = sorted({d[:7] for d in sorted_dates})
+
+    target_month = None
+    if selected_date:
+        target_month = selected_date[:7]
+    elif requested_month and re.fullmatch(r"\d{4}-\d{2}", requested_month):
+        try:
+            datetime.strptime(requested_month + "-01", "%Y-%m-%d")
+            target_month = requested_month
+        except ValueError:
+            target_month = None
+
+    if not target_month:
+        target_month = slot_months[0] if slot_months else date.today().strftime("%Y-%m")
+
+    year, month = map(int, target_month.split("-"))
+    cal = calendar.Calendar(firstweekday=0)
+    weeks = []
+    for week in cal.monthdatescalendar(year, month):
+        week_cells = []
+        for day_date in week:
+            iso = day_date.isoformat()
+            count = counts_by_date.get(iso, 0)
+            week_cells.append({
+                "day": day_date.day,
+                "iso": iso,
+                "in_month": day_date.month == month,
+                "count": count,
+                "is_selected": iso == selected_date,
+            })
+        weeks.append(week_cells)
+
+    prev_month_date = date(year, month, 1) - timedelta(days=1)
+    next_month_date = (date(year, month, 28) + timedelta(days=4)).replace(day=1)
+
+    return {
+        "month_label": f"{MOIS_FR[month]} {year}",
+        "month_key": target_month,
+        "prev_month": prev_month_date.strftime("%Y-%m"),
+        "next_month": next_month_date.strftime("%Y-%m"),
+        "weeks": weeks,
+        "slot_months": [
+            {
+                "key": m,
+                "label": f"{MOIS_FR[int(m[5:7])]} {m[:4]}",
+                "active": m == target_month,
+            }
+            for m in slot_months
+        ],
+    }
+
+
 @bp.get("/")
 def index():
-    """Affiche les créneaux futurs encore disponibles."""
-    slots = get_db().execute(
+    """Affiche les créneaux futurs encore disponibles avec filtrage par calendrier."""
+    all_slots = get_db().execute(
         """
         SELECT id, date, jour, heure_debut, heure_fin
         FROM creneaux
@@ -342,7 +419,33 @@ def index():
         ORDER BY date, heure_debut
         """
     ).fetchall()
-    return render_template("index.html", slots=slots)
+
+    raw_date = request.args.get("date", "").strip()
+    selected_date = None
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_date):
+        try:
+            datetime.strptime(raw_date, "%Y-%m-%d")
+            selected_date = raw_date
+        except ValueError:
+            selected_date = None
+
+    filtered_slots = (
+        [slot for slot in all_slots if slot["date"] == selected_date]
+        if selected_date
+        else all_slots
+    )
+    calendar_data = _build_index_calendar(
+        all_slots,
+        selected_date,
+        request.args.get("month", "").strip(),
+    )
+    return render_template(
+        "index.html",
+        slots=filtered_slots,
+        total_slots=len(all_slots),
+        selected_date=selected_date,
+        calendar_data=calendar_data,
+    )
 
 
 @bp.get("/mes-reservations")
