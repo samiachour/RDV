@@ -33,7 +33,9 @@ CREATE TABLE IF NOT EXISTS clients (
     date_inscription TEXT NOT NULL,
     derniere_connexion TEXT NOT NULL DEFAULT '',
     peut_imprimer INTEGER NOT NULL DEFAULT 0
-        CHECK (peut_imprimer IN (0, 1))
+        CHECK (peut_imprimer IN (0, 1)),
+    est_admin INTEGER NOT NULL DEFAULT 0
+        CHECK (est_admin IN (0, 1))
 );
 
 CREATE TABLE IF NOT EXISTS reinitialisations_mot_de_passe (

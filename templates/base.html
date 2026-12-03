@@ -39,6 +39,14 @@
                   </a>
                 </li>
               {% endif %}
+              {% if client_is_admin %}
+                <li>
+                  <a class="dropdown-item"
+                     href="{{ url_for('rdv.admin_dashboard') }}">
+                    Administration
+                  </a>
+                </li>
+              {% endif %}
               <li><hr class="dropdown-divider"></li>
               <li>
                 <form method="post" action="{{ url_for('rdv.client_logout') }}">
@@ -53,9 +61,11 @@
              href="{{ url_for('rdv.client_login') }}">Connexion enseignant</a>
           <a class="btn btn-primary btn-sm"
              href="{{ url_for('rdv.client_register') }}">Inscription enseignant</a>
+          {% if session.get("admin_authenticated") %}
+            <a class="btn btn-outline-secondary btn-sm"
+               href="{{ url_for('rdv.admin_dashboard') }}">Administration</a>
+          {% endif %}
         {% endif %}
-        <a class="btn btn-outline-secondary btn-sm"
-           href="{{ url_for('rdv.admin_login') }}">Administration</a>
       </div>
     </div>
   </nav>

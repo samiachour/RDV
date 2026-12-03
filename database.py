@@ -46,7 +46,7 @@ def close_db(_error=None):
 
 
 def _ensure_schema_columns(connection):
-    """Ajoute les colonnes manquantes sur une base existante sans perte de données."""
+    """Ajoute les colonnes manquantes et protège le rôle admin principal."""
     existing_cols = {
         row[1]
         for row in connection.execute("PRAGMA table_info(clients)").fetchall()
@@ -63,6 +63,24 @@ def _ensure_schema_columns(connection):
             "CHECK (peut_imprimer IN (0, 1))"
         )
         altered = True
+    if "est_admin" not in existing_cols:
+        connection.execute(
+            "ALTER TABLE clients ADD COLUMN est_admin INTEGER NOT NULL DEFAULT 0 "
+            "CHECK (est_admin IN (0, 1))"
+        )
+        altered = True
+
+    base_admin_email = (
+        os.environ.get("ADMIN_RECOVERY_EMAIL") or "sami.achour.tn@gmail.com"
+    ).strip().lower()
+    if base_admin_email:
+        updated = connection.execute(
+            "UPDATE clients SET est_admin = 1 WHERE lower(email) = ? AND est_admin = 0",
+            (base_admin_email,),
+        ).rowcount
+        if updated:
+            altered = True
+
     if altered:
         connection.commit()
 

@@ -72,36 +72,66 @@ def protect_post_requests():
             abort(400, description="Jeton de formulaire invalide ou expiré.")
 
 
+def _get_base_admin_email():
+    """Returns the protected primary administrator email address."""
+    return (
+        current_app.config.get("ADMIN_RECOVERY_EMAIL") or "sami.achour.tn@gmail.com"
+    ).strip().lower()
+
+
 @bp.app_context_processor
 def inject_csrf_token():
-    """Rend disponibles le jeton CSRF et les droits d'impression dans les templates."""
+    """Rend disponibles le jeton CSRF et les droits utilisateur dans les templates."""
     def csrf_token():
         if "_csrf_token" not in session:
             session["_csrf_token"] = secrets.token_urlsafe(32)
         return session["_csrf_token"]
 
     client_can_print = False
+    client_is_admin = bool(session.get("admin_authenticated"))
     client_id = session.get("client_id")
     if isinstance(client_id, int):
         try:
             row = get_db().execute(
-                "SELECT peut_imprimer FROM clients WHERE id = ?",
+                "SELECT peut_imprimer, est_admin FROM clients WHERE id = ?",
                 (client_id,),
             ).fetchone()
-            client_can_print = bool(row and row["peut_imprimer"])
+            if row is not None:
+                client_can_print = bool(row["peut_imprimer"] or row["est_admin"])
+                client_is_admin = bool(client_is_admin or row["est_admin"])
         except sqlite3.Error:
             client_can_print = False
 
-    return {"csrf_token": csrf_token, "client_can_print": client_can_print}
+    return {
+        "csrf_token": csrf_token,
+        "client_can_print": client_can_print,
+        "client_is_admin": client_is_admin,
+    }
 
 
 def admin_required(view):
     """Réserve une route à un administrateur authentifié."""
     @wraps(view)
     def wrapped_view(**kwargs):
-        if not session.get("admin_authenticated"):
-            return redirect(url_for("rdv.admin_login"))
-        return view(**kwargs)
+        if session.get("admin_authenticated"):
+            return view(**kwargs)
+
+        client_id = session.get("client_id")
+        if isinstance(client_id, int):
+            client = get_db().execute(
+                "SELECT id, nom, prenom, email, peut_imprimer, est_admin "
+                "FROM clients WHERE id = ?",
+                (client_id,),
+            ).fetchone()
+            if client is None:
+                session.pop("client_id", None)
+                return redirect(url_for("rdv.admin_login"))
+            if not client["est_admin"]:
+                abort(403, description="Accès réservé aux administrateurs.")
+            g.client = client
+            return view(**kwargs)
+
+        return redirect(url_for("rdv.admin_login"))
 
     return wrapped_view
 
@@ -115,7 +145,8 @@ def client_required(view):
             return redirect(url_for("rdv.client_login", next=request.path))
 
         client = get_db().execute(
-            "SELECT id, nom, prenom, email, peut_imprimer FROM clients WHERE id = ?",
+            "SELECT id, nom, prenom, email, peut_imprimer, est_admin "
+            "FROM clients WHERE id = ?",
             (client_id,),
         ).fetchone()
         if client is None:
@@ -129,11 +160,11 @@ def client_required(view):
 
 
 def print_privilege_required(view):
-    """Réserve une route aux enseignants disposant du privilège d'impression."""
+    """Réserve une route aux enseignants autorisés à imprimer (ou administrateurs)."""
     @client_required
     @wraps(view)
     def wrapped_view(**kwargs):
-        if not g.client["peut_imprimer"]:
+        if not (g.client["peut_imprimer"] or g.client["est_admin"]):
             abort(
                 403,
                 description="Vous n'avez pas l'autorisation de consulter ou d'imprimer les créneaux réservés.",
@@ -701,12 +732,14 @@ def client_register():
             try:
                 db.execute("BEGIN IMMEDIATE")
                 now = datetime.now().isoformat(timespec="seconds")
+                is_base_admin = int(values["email"] == _get_base_admin_email())
                 cursor = db.execute(
                     """
                     INSERT INTO clients (
-                        nom, prenom, email, password_hash, date_inscription, derniere_connexion
+                        nom, prenom, email, password_hash, date_inscription,
+                        derniere_connexion, est_admin
                     )
-                    VALUES (?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         values["nom"],
@@ -715,6 +748,7 @@ def client_register():
                         generate_password_hash(password),
                         now,
                         now,
+                        is_base_admin,
                     ),
                 )
                 db.commit()
@@ -728,6 +762,8 @@ def client_register():
             else:
                 session.clear()
                 session["client_id"] = cursor.lastrowid
+                if is_base_admin and not next_url:
+                    return redirect(url_for("rdv.admin_dashboard"))
                 return redirect(_safe_client_redirect(next_url))
 
     return render_template(
@@ -753,7 +789,7 @@ def client_login():
         next_url = request.form.get("next", "")
 
         client = get_db().execute(
-            "SELECT id, password_hash FROM clients WHERE email = ?",
+            "SELECT id, email, password_hash, est_admin FROM clients WHERE email = ?",
             (email,),
         ).fetchone()
         if (
@@ -761,11 +797,16 @@ def client_login():
             and len(password) <= 128
             and check_password_hash(client["password_hash"], password)
         ):
+            is_admin = bool(client["est_admin"] or email == _get_base_admin_email())
             try:
                 db = get_db()
                 db.execute(
-                    "UPDATE clients SET derniere_connexion = ? WHERE id = ?",
-                    (datetime.now().isoformat(timespec="seconds"), client["id"]),
+                    "UPDATE clients SET derniere_connexion = ?, est_admin = ? WHERE id = ?",
+                    (
+                        datetime.now().isoformat(timespec="seconds"),
+                        int(is_admin),
+                        client["id"],
+                    ),
                 )
                 db.commit()
             except sqlite3.Error:
@@ -774,7 +815,11 @@ def client_login():
                 )
             session.clear()
             session["client_id"] = client["id"]
-            return redirect(_safe_client_redirect(next_url))
+            if next_url:
+                return redirect(_safe_client_redirect(next_url))
+            if is_admin:
+                return redirect(url_for("rdv.admin_dashboard"))
+            return redirect(url_for("rdv.index"))
         error = "Adresse e-mail ou mot de passe incorrect."
 
     return render_template(
@@ -1317,19 +1362,97 @@ def admin_delete_reservation(reservation_id):
 @bp.get("/admin/enseignants")
 @admin_required
 def admin_teachers():
-    """Affiche les comptes enseignants, leur dernière connexion et leurs réservations."""
-    teachers = get_db().execute(
+    """Affiche les comptes enseignants, leur rôle, dernière connexion et réservations."""
+    base_admin_email = _get_base_admin_email()
+    rows = get_db().execute(
         """
         SELECT c.id, c.nom, c.prenom, c.email, c.date_inscription,
-               c.derniere_connexion, c.peut_imprimer,
+               c.derniere_connexion, c.peut_imprimer, c.est_admin,
                COUNT(r.id) AS reservations_count
         FROM clients AS c
         LEFT JOIN reservations AS r ON lower(r.contact) = lower(c.email)
         GROUP BY c.id
-        ORDER BY c.nom, c.prenom, c.email
+        ORDER BY c.est_admin DESC, c.nom, c.prenom, c.email
         """
     ).fetchall()
-    return render_template("admin_teachers.html", teachers=teachers)
+    teachers = [
+        {
+            **dict(row),
+            "is_base_admin": row["email"].strip().lower() == base_admin_email,
+        }
+        for row in rows
+    ]
+    return render_template(
+        "admin_teachers.html",
+        teachers=teachers,
+        current_client_id=session.get("client_id"),
+    )
+
+
+@bp.post("/admin/enseignants/<int:client_id>/role-admin")
+@admin_required
+def toggle_teacher_admin_role(client_id):
+    """Promeut ou rétrograde un compte entre simple utilisateur et administrateur."""
+    db = get_db()
+    teacher = db.execute(
+        "SELECT id, prenom, nom, email, est_admin FROM clients WHERE id = ?",
+        (client_id,),
+    ).fetchone()
+    if teacher is None:
+        flash("Compte introuvable.", "warning")
+        return redirect(url_for("rdv.admin_teachers"))
+
+    base_admin_email = _get_base_admin_email()
+    if teacher["est_admin"]:
+        if teacher["email"].strip().lower() == base_admin_email:
+            flash(
+                "Le compte administrateur principal ne peut pas perdre son droit d'administrateur.",
+                "danger",
+            )
+            return redirect(url_for("rdv.admin_teachers"))
+        if session.get("client_id") == teacher["id"]:
+            flash(
+                "Vous ne pouvez pas retirer votre propre droit administrateur.",
+                "danger",
+            )
+            return redirect(url_for("rdv.admin_teachers"))
+        admin_count = db.execute(
+            "SELECT COUNT(*) FROM clients WHERE est_admin = 1"
+        ).fetchone()[0]
+        if admin_count <= 1:
+            flash(
+                "Impossible de retirer le droit au dernier administrateur.",
+                "danger",
+            )
+            return redirect(url_for("rdv.admin_teachers"))
+        new_value = 0
+    else:
+        new_value = 1
+
+    try:
+        db.execute(
+            "UPDATE clients SET est_admin = ? WHERE id = ?",
+            (new_value, client_id),
+        )
+        db.commit()
+    except sqlite3.Error:
+        db.rollback()
+        current_app.logger.exception(
+            "Échec de la modification du rôle administrateur."
+        )
+        abort(500)
+
+    if new_value:
+        flash(
+            f"{teacher['prenom']} {teacher['nom']} dispose désormais des droits d'administrateur.",
+            "success",
+        )
+    else:
+        flash(
+            f"{teacher['prenom']} {teacher['nom']} est repassé en simple utilisateur.",
+            "info",
+        )
+    return redirect(url_for("rdv.admin_teachers"))
 
 
 @bp.post("/admin/enseignants/<int:client_id>/privilege-impression")
@@ -1445,11 +1568,18 @@ def create_new_database():
     current_clients = current_db.execute(
         """
         SELECT id, nom, prenom, email, password_hash, date_inscription,
-               derniere_connexion, peut_imprimer
+               derniere_connexion, peut_imprimer, est_admin
         FROM clients
         ORDER BY id
         """
     ).fetchall()
+    current_mailing = current_db.execute(
+        """
+        SELECT smtp_host, smtp_port, smtp_username, smtp_password_chiffre, mail_from
+        FROM parametres_mailing
+        WHERE id = 1
+        """
+    ).fetchone()
     database_created = False
     database_activated = False
     try:
@@ -1457,7 +1587,11 @@ def create_new_database():
             pass
         database_created = True
         initialize_database_file(new_database_path)
-        if (current_admin_auth is not None and current_admin_auth["password_hash"]) or current_clients:
+        if (
+            (current_admin_auth is not None and current_admin_auth["password_hash"])
+            or current_clients
+            or (current_mailing is not None and current_mailing["smtp_host"])
+        ):
             new_connection = sqlite3.connect(new_database_path)
             try:
                 if current_admin_auth is not None and current_admin_auth["password_hash"]:
@@ -1473,14 +1607,30 @@ def create_new_database():
                             current_admin_auth["updated_at"],
                         ),
                     )
+                if current_mailing is not None and current_mailing["smtp_host"]:
+                    new_connection.execute(
+                        """
+                        UPDATE parametres_mailing
+                        SET smtp_host = ?, smtp_port = ?, smtp_username = ?,
+                            smtp_password_chiffre = ?, mail_from = ?
+                        WHERE id = 1
+                        """,
+                        (
+                            current_mailing["smtp_host"],
+                            current_mailing["smtp_port"],
+                            current_mailing["smtp_username"],
+                            current_mailing["smtp_password_chiffre"],
+                            current_mailing["mail_from"],
+                        ),
+                    )
                 if current_clients:
                     new_connection.executemany(
                         """
                         INSERT INTO clients (
                             id, nom, prenom, email, password_hash, date_inscription,
-                            derniere_connexion, peut_imprimer
+                            derniere_connexion, peut_imprimer, est_admin
                         )
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         [
                             (
@@ -1492,6 +1642,7 @@ def create_new_database():
                                 row["date_inscription"],
                                 row["derniere_connexion"],
                                 row["peut_imprimer"],
+                                row["est_admin"],
                             )
                             for row in current_clients
                         ],

@@ -1240,6 +1240,60 @@ class RDVApplicationTests(unittest.TestCase):
         self.assertIn(b"09:00 - 09:30", invalid_filter.data)
         self.assertIn(b"11:00 - 11:30", invalid_filter.data)
 
+    def test_navbar_hides_public_admin_button_and_protects_base_admin_role(self):
+        # 1. Public navbar must NOT show the Administration button
+        public_home = self.client.get("/")
+        self.assertNotIn(b'href="/admin"', public_home.data)
+
+        # 2. Register base admin (sami.achour.tn@gmail.com) and a simple user
+        base_admin = self._register_client("sami.achour.tn@gmail.com")
+        simple_user = self._register_client("simple@example.com")
+
+        # Base admin sees Administration in authenticated menu and accesses /admin/tableau-de-bord
+        self.assertIn(b'href="/admin/tableau-de-bord"', base_admin.get("/").data)
+        self.assertEqual(base_admin.get("/admin/tableau-de-bord").status_code, 200)
+
+        # Simple user does NOT see Administration and gets 403 on /admin/tableau-de-bord
+        self.assertNotIn(b'href="/admin/tableau-de-bord"', simple_user.get("/").data)
+        self.assertEqual(simple_user.get("/admin/tableau-de-bord").status_code, 403)
+
+        # 3. Base admin promotes simple user to admin
+        teachers_page = base_admin.get("/admin/enseignants")
+        self.assertIn(b"Admin principal", teachers_page.data)
+        promote = base_admin.post(
+            "/admin/enseignants/2/role-admin",
+            data={"_csrf_token": self._csrf_token(teachers_page)},
+            follow_redirects=True,
+        )
+        self.assertEqual(promote.status_code, 200)
+        self.assertEqual(simple_user.get("/admin/tableau-de-bord").status_code, 200)
+
+        # 4. Promoted admin CANNOT demote the base admin (sami.achour.tn@gmail.com) or self
+        promoted_teachers = simple_user.get("/admin/enseignants")
+        demote_base = simple_user.post(
+            "/admin/enseignants/1/role-admin",
+            data={"_csrf_token": self._csrf_token(promoted_teachers)},
+            follow_redirects=True,
+        )
+        self.assertIn(b"administrateur principal ne peut pas", demote_base.data)
+        self.assertEqual(base_admin.get("/admin/tableau-de-bord").status_code, 200)
+
+        demote_self = simple_user.post(
+            "/admin/enseignants/2/role-admin",
+            data={"_csrf_token": self._csrf_token(demote_base)},
+            follow_redirects=True,
+        )
+        self.assertIn(b"propre droit administrateur", demote_self.data)
+
+        # 5. Base admin CAN demote the second admin back to simple user
+        demote_other = base_admin.post(
+            "/admin/enseignants/2/role-admin",
+            data={"_csrf_token": self._csrf_token(base_admin.get("/admin/enseignants"))},
+            follow_redirects=True,
+        )
+        self.assertEqual(demote_other.status_code, 200)
+        self.assertEqual(simple_user.get("/admin/tableau-de-bord").status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()
